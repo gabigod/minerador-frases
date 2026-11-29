@@ -1,0 +1,33 @@
+=== versoes
+VLC version 3.0.23 Vetinari (3.0.23-2-0-g79128878dd)
+ffmpeg version 8.0.1-3ubuntu2 Copyright (c) 2000-2025 the FFmpeg developers
+
+################ aac48 (sem mudar a taxa, como a versao nova do app)
+
+--- aac48_nova | aac48.mkv | extra: nenhum | 7s
+  canais=1 taxa=48000 duracao_wav=2700.011s cliques=2700
+  desvio (s) em 0%,25%,50%,75%,100%: +0.000  +0.000  +0.000  +0.000  +0.000   | escala=1.000000 (perda +0.000 s por minuto)
+
+################ aac44 (sem mudar a taxa, como a versao nova do app)
+
+--- aac44_nova | aac44.mkv | extra: nenhum | 7s
+  canais=1 taxa=44100 duracao_wav=2700.016s cliques=2700
+  desvio (s) em 0%,25%,50%,75%,100%: +0.000  -0.004  -0.003  -0.002  -0.004   | escala=1.000000 (perda +0.000 s por minuto)
+
+################ ac3_51 (sem mudar a taxa, como a versao nova do app)
+
+--- ac3_51_nova | ac3_51.mkv | extra: nenhum | 4s
+  canais=1 taxa=48000 duracao_wav=2700.000s cliques=2700
+  desvio (s) em 0%,25%,50%,75%,100%: +0.005  +0.005  +0.005  +0.005  +0.005   | escala=1.000000 (perda +0.000 s por minuto)
+
+################ eac3 (sem mudar a taxa, como a versao nova do app)
+
+--- eac3_nova | eac3.mkv | extra: nenhum | 2s
+  canais=1 taxa=48000 duracao_wav=2700.000s cliques=2700
+  desvio (s) em 0%,25%,50%,75%,100%: +0.005  +0.005  +0.005  +0.005  +0.005   | escala=1.000000 (perda +0.000 s por minuto)
+
+################ flac (sem mudar a taxa, como a versao nova do app)
+
+--- flac_nova | flac.mkv | extra: nenhum | 2s
+  canais=1 taxa=48000 duracao_wav=2700.000s cliques=2700
+  desvio (s) em 0%,25%,50%,75%,100%: +0.000  +0.000  +0.000  +0.000  +0.000   | escala=1.000000 (perda +0.000 s por minuto)
