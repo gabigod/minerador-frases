@@ -22,17 +22,18 @@ vlc_run(){ # nome  sout-transcode  mux  [opcoes extras do cvlc]
   [ -f out/$name.wav ] && python3 analyze.py out/$name.wav 0.0 1.0 || { echo "  FALHOU"; tail -3 out/$name.log; }
 }
 mk(){ ffmpeg -loglevel error -y -i out/v.mp4 -i out/clicks.wav -map 0:v -map 1:a -c:v copy $2 out/$1.mkv; }
-mk aac "-c:a aac -b:a 128k"; mk ac3 "-c:a ac3 -b:a 192k"; mk eac3 "-c:a eac3 -b:a 384k -ac 6"
-for SRC_N in aac ac3 eac3; do
+mk(){ ffmpeg -loglevel error -y -i out/v.mp4 -i out/clicks.wav -map 0:v -map 1:a -c:v copy $2 out/$1.mkv; }
+mk aac48 "-c:a aac -b:a 128k"; mk aac44 "-c:a aac -b:a 128k -ar 44100"; mk ac3_51 "-c:a ac3 -b:a 384k -ac 6"; mk aac32 "-c:a aac -b:a 96k -ar 32000"
+for SRC_N in aac48 aac44 ac3_51 aac32; do
   SRC=$SRC_N.mkv; echo; echo "################ $SRC_N (${D}s)"
-  vlc_run ${SRC_N}_A  "acodec=s16l,channels=1,samplerate=22050"
-  vlc_run ${SRC_N}_B  "acodec=s16l,channels=1,samplerate=48000"
-  vlc_run ${SRC_N}_C  "acodec=s16l,channels=1,samplerate=44100"
-  vlc_run ${SRC_N}_D  "acodec=s16l,channels=2,samplerate=22050"
-  vlc_run ${SRC_N}_E  "acodec=s16l"
-  vlc_run ${SRC_N}_F  "acodec=s16l,channels=1,samplerate=22050" --audio-resampler=soxr
-  vlc_run ${SRC_N}_G  "acodec=s16l,channels=1,samplerate=22050" --audio-resampler=speex_resampler
-  vlc_run ${SRC_N}_H  "acodec=fl32,channels=1,samplerate=22050"
-  vlc_run ${SRC_N}_I  "acodec=s16l,channels=1,samplerate=22050,audio-sync"
-  vlc_run ${SRC_N}_J  "acodec=s16l,channels=1,samplerate=22050" --no-sout-transcode-high-priority --sout-mux-caching=0
+  vlc_run ${SRC_N}_mono   "acodec=s16l,channels=1"
+  vlc_run ${SRC_N}_24k    "acodec=s16l,channels=1,samplerate=24000"
+  vlc_run ${SRC_N}_16k    "acodec=s16l,channels=1,samplerate=16000"
+  vlc_run ${SRC_N}_ugly   "acodec=s16l,channels=1,samplerate=22050" --audio-resampler=ugly
+  vlc_run ${SRC_N}_soxr24 "acodec=s16l,channels=1,samplerate=24000" --audio-resampler=soxr
 done
+echo; echo "################ qual resampler o VLC escolhe por padrao (22050)"
+SRC=aac48.mkv; cvlc -I dummy -vv out/$SRC --no-sout-video --no-sout-spu --sout "#transcode{vcodec=none,scodec=none,acodec=s16l,channels=1,samplerate=22050}:std{access=file,mux=wav,dst=out/dbg.wav}" --sout-keep vlc://quit 2>&1 | grep -iE "resampl|audio converter|using audio filter" | head -8
+echo; echo "################ plugins no libvlc.so do Android 3.5.1"
+mkdir -p aar && cd aar && curl -sSL -o l.aar https://repo1.maven.org/maven2/org/videolan/android/libvlc-all/3.5.1/libvlc-all-3.5.1.aar && unzip -q -o l.aar 'jni/arm64-v8a/*' && ls -la jni/arm64-v8a | head -5
+strings -a jni/arm64-v8a/libvlc.so | grep -iE "^(soxr|speex_resampler|ugly_resampler|samplerate|audio_format|scaletempo|ugly|src_converter)$|resampler" | sort -u | head -20
