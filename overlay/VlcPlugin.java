@@ -564,7 +564,9 @@ public class VlcPlugin extends Plugin {
         }).start();
     }
 
-    /** converte so o audio do arquivo (qualquer formato) para WAV 22050 Hz mono, para tocar junto do video no reprodutor normal */
+    /** converte so o audio do arquivo (qualquer formato) para WAV mono, para tocar junto do video no reprodutor normal.
+     *  A taxa de amostragem NAO e trocada: o reamostrador padrao do VLC (vizinho mais proximo) perde cerca de 0,05 s por
+     *  minuto quando a taxa muda (48000 -> 22050, por exemplo) e o som saia do lugar. Sem reamostrar o tempo fica exato. */
     private volatile boolean xStop = false;
 
     @PluginMethod
@@ -584,10 +586,11 @@ public class VlcPlugin extends Plugin {
             dir.mkdirs();
             String safe = key.replaceAll("[^A-Za-z0-9._-]", "_");
             if (safe.length() > 90) safe = safe.substring(0, 90);
-            File out = new File(dir, safe + (track >= 0 ? "_t" + track : "") + ".wav");
+            File out = new File(dir, safe + (track >= 0 ? "_t" + track : "") + "_v2.wav");
             File ok = new File(out.getAbsolutePath() + ".ok");
             try {
                 if (out.exists() && ok.exists()) {
+                    out.setLastModified(System.currentTimeMillis());
                     JSObject r = new JSObject();
                     r.put("path", out.getAbsolutePath());
                     r.put("size", out.length());
@@ -596,6 +599,7 @@ public class VlcPlugin extends Plugin {
                     return;
                 }
                 if (out.exists()) out.delete();
+                pruneAudio(dir, out);
                 crumb("converter audio faixa " + track);
                 f = getContext().getContentResolver().openFileDescriptor(Uri.parse(s), "r");
                 Media m = new Media(lib(), f.getFileDescriptor());
@@ -603,7 +607,7 @@ public class VlcPlugin extends Plugin {
                 else m.addOption(":audio-language=kor,ko,kr");
                 m.addOption(":no-sout-video");
                 m.addOption(":no-sout-spu");
-                m.addOption(":sout=#transcode{vcodec=none,scodec=none,acodec=s16l,channels=1,samplerate=22050}:std{access=file,mux=wav,dst=" + out.getAbsolutePath() + "}");
+                m.addOption(":sout=#transcode{vcodec=none,scodec=none,acodec=s16l,channels=1}:std{access=file,mux=wav,dst=" + out.getAbsolutePath() + "}");
                 m.addOption(":sout-keep");
                 p = new MediaPlayer(lib());
                 p.setMedia(m);
@@ -660,6 +664,32 @@ public class VlcPlugin extends Plugin {
                 }
             }
         }).start();
+    }
+
+    /** apaga as conversoes antigas (versao 1, que deslizava no tempo) e guarda so as 2 mais recentes alem da atual */
+    private void pruneAudio(File dir, File keep) {
+        try {
+            File[] fs = dir.listFiles();
+            if (fs == null) return;
+            ArrayList<File> novos = new ArrayList<>();
+            for (File f : fs) {
+                String n = f.getName();
+                if (n.endsWith("_v2.wav")) {
+                    if (!f.getAbsolutePath().equals(keep.getAbsolutePath())) novos.add(f);
+                } else if (n.endsWith("_v2.wav.ok")) {
+                    // marcador da conversao nova: fica
+                } else if (n.endsWith(".wav") || n.endsWith(".wav.ok")) {
+                    f.delete();
+                }
+            }
+            java.util.Collections.sort(novos, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+            for (int i = 2; i < novos.size(); i++) {
+                novos.get(i).delete();
+                new File(novos.get(i).getAbsolutePath() + ".ok").delete();
+            }
+        } catch (Exception e) {
+            // ignora
+        }
     }
 
     @PluginMethod
