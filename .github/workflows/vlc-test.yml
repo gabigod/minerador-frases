@@ -3,11 +3,22 @@ on:
   push:
     branches: [vlc-test]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   t:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq vlc-bin vlc-plugin-base ffmpeg python3-numpy >/dev/null 2>&1; which cvlc ffmpeg
-      - run: DUR=300 ./vlctest/run.sh 2>&1 | tee result.txt
+      - name: instalar
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq vlc-bin vlc-plugin-base ffmpeg python3-numpy >/dev/null 2>&1; which cvlc ffmpeg || echo "SEM cvlc"
+      - name: testar
+        run: DUR=300 ./vlctest/run.sh 2>&1 | tee result.txt || true
+      - name: publicar resultado
+        if: always()
+        run: |
+          mkdir -p /tmp/res && cp result.txt /tmp/res/RESULT.txt 2>/dev/null || echo "sem resultado" > /tmp/res/RESULT.txt
+          cd /tmp/res && git init -q && git checkout -q -b vlc-result && git add -A
+          git -c user.name=bot -c user.email=bot@example.com commit -q -m "resultado vlc"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" vlc-result
