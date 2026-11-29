@@ -17,14 +17,13 @@ ffmpeg -loglevel error -y -f lavfi -i testsrc=s=320x180:r=24000/1001:d=$D -c:v l
 app_run(){ # imita o app: opcoes como "item options" depois do arquivo
   name=$1; src=$2; shift 2; extra="$*"
   s=$(date +%s)
-  cvlc -I dummy out/$src :audio-language=kor,ko,kr :no-sout-video :no-sout-spu ":sout=#transcode{vcodec=none,scodec=none,acodec=s16l,channels=1,samplerate=22050}:std{access=file,mux=wav,dst=out/$name.wav}" :sout-keep $extra vlc://quit >out/$name.log 2>&1
+  cvlc -I dummy out/$src :audio-language=kor,ko,kr :no-sout-video :no-sout-spu ":sout=#transcode{vcodec=none,scodec=none,acodec=s16l,channels=1}:std{access=file,mux=wav,dst=out/$name.wav}" :sout-keep $extra vlc://quit >out/$name.log 2>&1
   e=$(date +%s); echo; echo "--- $name | $src | extra: ${extra:-nenhum} | $((e-s))s"
   [ -f out/$name.wav ] && python3 analyze.py out/$name.wav 0.0 1.0 || { echo "  FALHOU"; tail -3 out/$name.log; }
 }
 mk(){ ffmpeg -loglevel error -y -i out/v.mp4 -i out/clicks.wav -map 0:v -map 1:a -c:v copy $2 out/$1.mkv; }
 mk aac48 "-c:a aac -b:a 128k"; mk aac44 "-c:a aac -b:a 128k -ar 44100"; mk ac3_51 "-c:a ac3 -b:a 384k -ac 6"; mk eac3 "-c:a eac3 -b:a 192k -ac 2"; mk flac "-c:a flac"
 for n in aac48 aac44 ac3_51 eac3 flac; do
-  echo; echo "################ $n"
-  app_run ${n}_atual  $n.mkv
-  app_run ${n}_soxr   $n.mkv :audio-resampler=soxr
+  echo; echo "################ $n (sem mudar a taxa, como a versao nova do app)"
+  app_run ${n}_nova  $n.mkv
 done
