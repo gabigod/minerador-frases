@@ -5,6 +5,8 @@ import android.content.ContentUris;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -22,6 +24,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.RandomAccessFile;
 import java.util.ArrayList;
@@ -30,6 +33,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Acesso a todos os arquivos: lista os videos, as legendas e os audios (dos videos) do aparelho
@@ -46,6 +51,9 @@ public class FilesPlugin extends Plugin {
     private static final int MAX_SUB = 6000;
     private static final int MAX_AUD = 12000;
     private static final long MAX_MS = 45000;
+
+    /** miniaturas: uma de cada vez, para nao pesar no aparelho */
+    private static final ExecutorService THUMBS = Executors.newSingleThreadExecutor();
 
     private static Set<String> setOf(String... a) {
         Set<String> s = new HashSet<>();
@@ -282,5 +290,59 @@ public class FilesPlugin extends Plugin {
                 }
             }
         }).start();
+    }
+
+    private static int toInt(String s) {
+        try {
+            return s == null ? 0 : Integer.parseInt(s.trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** miniatura (JPEG pequeno em base64) e duracao do video, feitas pelo Android sem abrir o reprodutor do WebView */
+    @PluginMethod
+    public void thumb(final PluginCall call) {
+        final String path = call.getString("path");
+        final int w = Math.max(60, Math.min(480, call.getInt("w", 180)));
+        THUMBS.execute(() -> {
+            JSObject r = new JSObject();
+            MediaMetadataRetriever m = new MediaMetadataRetriever();
+            try {
+                if (path == null) throw new Exception("sem caminho");
+                m.setDataSource(path);
+                long dur = toInt(m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
+                r.put("dur", dur / 1000.0);
+                long atMs = Math.max(1000L, Math.min(95000L, (long) (dur * 0.22)));
+                int vw = toInt(m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+                int vh = toInt(m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+                int h = vw > 0 && vh > 0 ? Math.max(2, Math.round(w * (float) vh / vw)) : w * 9 / 16;
+                Bitmap bm = null;
+                if (Build.VERSION.SDK_INT >= 27) bm = m.getScaledFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, w, h);
+                if (bm == null) bm = m.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                if (bm == null) bm = m.getFrameAtTime();
+                if (bm != null) {
+                    Bitmap sm = bm;
+                    if (bm.getWidth() != w) {
+                        int hh = Math.max(2, Math.round(w * (float) bm.getHeight() / bm.getWidth()));
+                        sm = Bitmap.createScaledBitmap(bm, w, hh, true);
+                    }
+                    ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                    sm.compress(Bitmap.CompressFormat.JPEG, 60, bo);
+                    r.put("img", "data:image/jpeg;base64," + Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP));
+                    if (sm != bm) sm.recycle();
+                    bm.recycle();
+                }
+            } catch (Throwable e) {
+                r.put("error", String.valueOf(e.getMessage()));
+            } finally {
+                try {
+                    m.release();
+                } catch (Throwable e) {
+                    // ignora
+                }
+            }
+            call.resolve(r);
+        });
     }
 }
