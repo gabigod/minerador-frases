@@ -24,6 +24,8 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import org.json.JSONArray;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.RandomAccessFile;
@@ -281,6 +283,77 @@ public class FilesPlugin extends Plugin {
                 r.put("data", Base64.encodeToString(b, 0, o, Base64.NO_WRAP));
                 call.resolve(r);
             } catch (Exception e) {
+                call.reject(String.valueOf(e.getMessage()));
+            } finally {
+                try {
+                    if (f != null) f.close();
+                } catch (Exception e) {
+                    // ignora
+                }
+            }
+        }).start();
+    }
+
+    /**
+     * Legendas de texto de dentro de um MKV: o Android anda pelos blocos do arquivo e devolve so as falas
+     * (antes o app puxava o arquivo inteiro pelo WebView, o que demorava muito).
+     * start = onde comeca o primeiro Cluster, end = fim do Segment, tracks = numeros das faixas de legenda.
+     */
+    @PluginMethod
+    public void mkvSubs(final PluginCall call) {
+        final String path = call.getString("path");
+        final long start = (long) Math.floor(call.getDouble("start", 0.0));
+        final long end = (long) Math.floor(call.getDouble("end", 0.0));
+        final JSArray ta = call.getArray("tracks");
+        new Thread(() -> {
+            try {
+                if (path == null || ta == null || ta.length() == 0 || ta.length() > 64 || start <= 0) throw new Exception("pedido invalido");
+                int[] tr = new int[ta.length()];
+                for (int i = 0; i < tr.length; i++) tr[i] = ta.getInt(i);
+                String json = MkvScan.scan(path, start, end, tr, 24L * 1024 * 1024);
+                call.resolve(new JSObject(json));
+            } catch (Throwable e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        }).start();
+    }
+
+    /** varios trechos pequenos de um arquivo de uma vez (falas de legenda de MP4, espalhadas pelo arquivo) */
+    @PluginMethod
+    public void readMany(final PluginCall call) {
+        final String path = call.getString("path");
+        final JSArray rs = call.getArray("ranges");
+        new Thread(() -> {
+            RandomAccessFile f = null;
+            try {
+                if (path == null || rs == null || rs.length() == 0 || rs.length() > 6000) throw new Exception("pedido invalido");
+                f = new RandomAccessFile(path, "r");
+                long size = f.length();
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                JSArray lens = new JSArray();
+                for (int i = 0; i < rs.length(); i++) {
+                    JSONArray r = rs.getJSONArray(i);
+                    long off = r.getLong(0);
+                    int len = r.getInt(1);
+                    if (off < 0 || len < 0 || len > (1 << 20) || bo.size() + (long) len > 24L * 1024 * 1024) throw new Exception("pedido invalido");
+                    byte[] b = new byte[len];
+                    int got = 0;
+                    if (off < size) {
+                        f.seek(off);
+                        while (got < len) {
+                            int n = f.read(b, got, len - got);
+                            if (n < 0) break;
+                            got += n;
+                        }
+                    }
+                    bo.write(b, 0, got);
+                    lens.put(got);
+                }
+                JSObject res = new JSObject();
+                res.put("data", Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP));
+                res.put("lens", lens);
+                call.resolve(res);
+            } catch (Throwable e) {
                 call.reject(String.valueOf(e.getMessage()));
             } finally {
                 try {
