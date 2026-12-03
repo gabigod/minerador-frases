@@ -671,6 +671,14 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
 .stT,.stChart,.stList{background:var(--panel)}
 #cues .w .g{color:#9b8cf0}
 ::selection{background:rgba(124,92,246,.4)}
+#bar #bShadow{position:relative}
+#bar #bShadow[aria-pressed="true"]{color:var(--accent);background:var(--accent-bg)}
+body.fs #bar #bShadow[aria-pressed="true"]{color:#c4b5fd;background:rgba(141,120,251,.28)}
+#shBdg{position:absolute;right:1px;top:2px;min-width:15px;height:15px;padding:0 3px;border-radius:999px;background:var(--accent);color:#fff;font:700 9.5px/15px var(--ui);font-variant-numeric:tabular-nums;pointer-events:none}
+.cue.shAct .ts{display:inline-block;vertical-align:middle}
+.shRep{display:inline-block;vertical-align:middle;margin:0 0 2px 2px;padding:1px 7px;border-radius:999px;background:var(--accent-bg);color:var(--accent);font-size:11.5px;font-weight:700;line-height:1.45;font-variant-numeric:tabular-nums}
+.shNW{display:inline-flex;gap:6px;align-items:center;margin:0}
+@media (max-width:480px){#bar{padding:18px 8px 8px;gap:2px}#bar .ib{width:36px;height:38px}#bar .ib svg{width:21px;height:21px}#bar #rate{padding:0 8px;font-size:12.5px;height:30px}}
 </style>
 
 </head><body>
@@ -715,6 +723,7 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
         <button class="ib txt" id="bNoAud" hidden title="Vídeo sem som — toque para ver" aria-label="Vídeo sem som">🔇</button>
         <button class="ib txt" id="bAud" hidden aria-label="Escolher o áudio">🔊1</button>
         <button class="ib txt" id="rate" aria-label="Velocidade">1×</button>
+        <button class="ib" id="bShadow" title="Treino de fala: toque para ligar ou desligar, segure para opções" aria-label="Treino de fala" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="4"/><path d="M9 15c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4zm7.76-9.64-1.68 1.69c.84 1.18.84 2.71 0 3.89l1.68 1.69c2.02-2.02 2.02-5.07 0-7.27zM20.07 2l-1.63 1.63c2.77 3.02 2.77 7.56 0 10.74L20.07 16c3.9-3.89 3.91-9.95 0-14z"/></svg><i id="shBdg" hidden></i></button>
         <button class="ib" id="bFull" aria-label="Tela cheia"><svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7zm-2-4h2V7h3V5H5zm12 7h-3v2h5v-5h-2zM14 5v2h3v3h2V5z"/></svg></button>
       </div>
     </div>
@@ -869,6 +878,16 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
       </div>
       <div class="pane" id="p4">
         <div class="box">
+          <h3>Treino de fala</h3>
+          <div class="row">
+            <select class="inp" id="shMode" aria-label="Modo de treino de fala" style="width:auto;flex:1;min-width:170px">
+              <option value="off">Desligado</option>
+              <option value="pause">Pausar no fim de cada fala</option>
+              <option value="repeat">Repetir a fala N vezes</option>
+            </select>
+            <label class="shNW note" id="shNWrap" hidden><span>Vezes:</span><select class="inp" id="shN" aria-label="Quantas vezes repetir a fala" style="width:auto"><option value="1">1×</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option><option value="5">5×</option></select></label>
+          </div>
+          <div class="note">Pausa quando a fala atual termina (um toque em ▶ continua) ou repete cada fala de 1 a 5 vezes antes de seguir para a próxima. Funciona no reprodutor normal.</div>
           <h3>Cópia de segurança</h3>
           <div class="row"><button class="btn pri" id="bBackup">Exportar tudo (trocar de aparelho)</button><button class="btn" id="bRestore">Importar cópia</button></div>
           <input type="file" id="bakIn" accept=".json,application/json" hidden>
@@ -946,6 +965,8 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
     <div class="rw"><button class="btn" id="dictReset">Restaurar posição e tamanho</button><span class="note">Arraste pelo título, mude o tamanho pelo canto</span></div>
     <div class="lb">Legenda sobre o vídeo</div>
     <div class="rw"><button class="ib" id="bSub" title="Mostrar ou ocultar a legenda sobre o vídeo" aria-label="Legenda sobre o vídeo" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM11 11H9.5v-.5h-2v3h2V13H11v1a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1zm7 0h-1.5v-.5h-2v3h2V13H18v1a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1z"/></svg></button><button class="ib txt" id="bSzDn" title="Diminuir a legenda" aria-label="Diminuir a legenda">A−</button><button class="ib txt" id="bSzUp" title="Aumentar a legenda" aria-label="Aumentar a legenda">A+</button><span class="note">mostrar / tamanho</span></div>
+    <div class="lb">Treino de fala</div>
+    <div class="rw"><select class="inp" id="shModeV" aria-label="Modo de treino de fala" style="width:auto;flex:1;min-width:150px"><option value="off">Desligado</option><option value="pause">Pausar no fim de cada fala</option><option value="repeat">Repetir a fala N vezes</option></select><select class="inp" id="shNV" aria-label="Quantas vezes repetir a fala" style="width:auto" hidden><option value="1">1×</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option><option value="5">5×</option></select></div>
     <div class="lb">Acelerar trechos sem fala</div>
     <div class="rw"><label class="note" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="gapOn"> ligado</label><select class="inp" id="gapRate" aria-label="Velocidade sem fala" style="width:auto"><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option></select></div>
     <div class="lb">Ajuste da legenda (ms)</div>
@@ -2648,7 +2669,7 @@ const lvl=l=>LV[l]||4;           // glossário e formas conjugadas
 const known=new Set();            // banco de palavras conhecidas (forma base)
 let cues=[], cur=-1, curVid=null, videoName='', subOnlyMode=true;
 const SEEN_AT=0.9; /* a partir de 90% do vídeo, conta como assistido */
-let off=0, hold=false, paused=null, pane=0, dragged=false, userRate=1, holdT=null, holding=false, swallow=false, uiT=null; const sel=new Set();
+let off=0, hold=false, paused=null, pane=0, dragged=false, userRate=1, holdT=null, holding=false, swallow=false, uiT=null, shMode=0, shN=3; const sel=new Set();
 const prefs={gloss:true,sub:true,list:true,sw:0,ss:1,sy:0,vz:1};
 const SAMPLE=[ [0,3,'미쳤나 봐.'],[3,5,'예?'],[5,8,'엄마! 그런 거 아니야!'],[8,12,'그러면 남자 진짜 아니다?'],[12,17,'방금 거 못 듣는 걸로 해주세요.'],[17,20,'저기... 얘기 좀 해요.'] ];
 
@@ -2913,6 +2934,7 @@ function renderList(){
     fr.append(b);
   });
   box.append(fr);
+  if(cur>=0){ const el=box.querySelector('.cue[data-i="'+cur+'"]'); if(el)el.classList.add('act'); if(shMode===2)shBadge() }
 }
 /* posição de rolagem que deixa a fala no meio da lista (não depende de quem é o 'offsetParent') */
 function cueScrollTop(p,el){ const pr=p.getBoundingClientRect(), er=el.getBoundingClientRect(); return Math.max(0,p.scrollTop+(er.top-pr.top)-p.clientHeight/2+er.height/2) }
@@ -2925,6 +2947,7 @@ function setCur(i,scroll=true){
     if(prefs.sub)sub.append(frag(cues[i].t,prefs.gloss));
     glaTick(i);
   }
+  if(shMode===2)shBadge();
   updateStats();
 }
 function findCue(t){
@@ -2994,14 +3017,14 @@ function syncUI(){
 }
 function tick(){
   if(document.body.classList.contains('akon')){ setTimeout(()=>requestAnimationFrame(tick),300); return }
-  if(curVid&&!hold){ const t=V.currentTime-off/1000, i=findCue(t);
-    if(i!==cur){ try{ lnEnter(i) }catch(e){} setCur(i) } }
+  if(curVid&&!hold){ const t=V.currentTime-off/1000;
+    if(!shMode||!shStep(t)){ const i=findCue(t); if(i!==cur){ try{ lnEnter(i) }catch(e){} setCur(i) } } }
   const pz=!curVid||V.paused; if(pz!==paused){paused=pz; document.body.classList.toggle('paused',pz)}
   syncUI(); requestAnimationFrame(tick);
 }
 function goCue(i,play=true){
   if(i<0||i>=cues.length)return; const c=cues[i];
-  if(curVid){V.currentTime=Math.max(0,c.s+off/1000+0.01); if(play)V.play().catch(()=>{})} else {setCur(i,false)}
+  if(curVid){ SH.goAt=performance.now(); V.currentTime=Math.max(0,c.s+off/1000+0.01); if(shMode)shReset(i); if(play)V.play().catch(()=>{}) } else { if(shMode)shReset(i); setCur(i,false) }
 }
 /* MKV -> MP4 fragmentado em tempo real (sem converter o vídeo), para tocar pelo MediaSource */
 const MKV=(()=>{
@@ -3338,15 +3361,15 @@ async function vlEvents(){ const p=VLCP(); if(!p||VL.lis)return; VL.lis=await p.
   else if(e.type==='ended'){ VL.t=VL.dur||VL.t; VL.paused=true; VL.ended=true; vlFire('pause'); vlFire('ended') }
   else if(e.type==='vout'){ if(e.w)VL.w=e.w; if(e.h)VL.h=e.h; vlFire('resize'); vlRect(true) }
   else if(e.type==='error'){ const x=$('#err'); x.hidden=false; x.textContent='O reprodutor VLC também não conseguiu tocar este arquivo.' } }) }
-function vlcStop(){ if(!VL.on)return; VL.on=false; clearInterval(VL.ri); VL.ri=null; const p=VLCP(); if(p)p.close().catch(()=>{}); vlShim(false); vlLook(false); VL.last=''; VL.w=VL.h=0; VL.dur=0 }
+function vlcStop(){ if(!VL.on)return; VL.on=false; clearInterval(VL.ri); VL.ri=null; const p=VLCP(); if(p)p.close().catch(()=>{}); vlShim(false); vlLook(false); VL.last=''; VL.w=VL.h=0; VL.dur=0; if(shMode===2)shBadge() }
 async function vlcStart(uri,at,play){
   const p=VLCP(), e=$('#err'); mkvStop(); const r0=+V.playbackRate||1;
-  try{ try{ V.pause() }catch(_){} VL.on=true; VL.t=at||0; VL.at=performance.now(); VL.dur=0; VL.ended=false; VL.paused=!play; VL.want=!!play; VL.rate=r0; VL.muted=!!xaOn; VL.vol=1; VL.w=VL.h=0;
+  try{ try{ V.pause() }catch(_){} VL.on=true; if(shMode)shClear(); VL.t=at||0; VL.at=performance.now(); VL.dur=0; VL.ended=false; VL.paused=!play; VL.want=!!play; VL.rate=r0; VL.muted=!!xaOn; VL.vol=1; VL.w=VL.h=0;
     try{ if(V.src)URL.revokeObjectURL(V.src) }catch(_){} V.removeAttribute('src'); try{ HTMLMediaElement.prototype.load.call(V) }catch(_){}
     vlShim(true); vlLook(true); await vlEvents();
     await p.open({uri,at:at||0,atrack:AT.key===curKey&&AT.list.length>1?AT.sel:-1}); if(VL.rate!==1)p.rate({r:VL.rate}).catch(()=>{}); vlVol(); vlRect(true);
     clearInterval(VL.ri); VL.ri=setInterval(()=>{ vlRect(); if(VL.on&&!VL.paused)vlFire('timeupdate') },300);
-    e.hidden=true; try{ hideAudWarn(true) }catch(_){} toast('Tocando com o reprodutor VLC'); return true }
+    e.hidden=true; try{ hideAudWarn(true) }catch(_){} toast(shMode?'Tocando com o reprodutor VLC — o treino de fala só funciona no reprodutor normal':'Tocando com o reprodutor VLC',shMode?3800:1800); return true }
   catch(x){ vlcStop(); e.hidden=false; e.textContent='O reprodutor VLC não abriu o vídeo ('+String(x&&x.message||x).slice(0,100)+').'; return false } }
 
 /* ---------- quando o vídeo ou o som não tocam: um caminho só, sempre igual ----------
@@ -3866,7 +3889,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.02-1325'; let NATVER='';
+const APPVER='2026.12.03-1800'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -3890,12 +3913,13 @@ function applyPrefs(){
   $('#bList').setAttribute('aria-pressed',prefs.list); $('#bSub').setAttribute('aria-pressed',prefs.sub); $('#bGloss').setAttribute('aria-pressed',prefs.gloss);
   $('#sub').style.display=prefs.sub?'':'none';
   const stg=$('#stage'), colE=$('#col'); colE.style.setProperty('--ss',prefs.ss||1); colE.style.setProperty('--sy',(prefs.sy||0)+'px'); colE.style.setProperty('--syp',(prefs.syp||0)+'px'); stg.style.setProperty('--ss',prefs.ss||1); stg.style.setProperty('--vz',prefs.vz||1); $('#zoomIn').value=Math.round((prefs.vz||1)*100); $('#zoomPc').textContent=Math.round((prefs.vz||1)*100)+'%'; stg.style.setProperty('--sy',(prefs.sy||0)+'px');
+  shSyncUI();
   lsSet('mf-prefs',prefs);
 }
 const unBracket=t=>t.replace(/\([^)]*\)|（[^）]*）|\[[^\]]*\]|［[^］]*］|\{[^}]*\}|【[^】]*】|〔[^〕]*〕|<[^>]*>|♪+|♬+/g,' ').replace(/^\s*[-–—:]\s*/,'').replace(/\s+-\s+/g,' ').replace(/\s+/g,' ').trim();
 function setCues(list,vid){ CUESIA=false;
   list=(list||[]).map(c=>c.sample?c:Object.assign({},c,{t:unBracket(c.t)})).filter(c=>c.sample||/[가-힣A-Za-z0-9]/.test(c.t));
-  cues=list; cur=-2; sel.clear(); renderList(); setCur(-1,false); updateStats(); updateSelBar();
+  cues=list; cur=-2; sel.clear(); shClear(); renderList(); setCur(-1,false); updateStats(); updateSelBar();
   $('#hint').textContent='';
 }
 
@@ -3934,7 +3958,8 @@ function clearSel(){ sel.clear(); $$('#cues .cue.sel').forEach(el=>el.classList.
 $('#cues').addEventListener('click',e=>{
   if(e.target.closest('.w'))return;
   const c=e.target.closest('.cue'); if(!c)return; const i=+c.dataset.i;
-  if(e.target.closest('.ts')){goCue(i);return}
+  if(e.target.closest('.ts,.shRep')){goCue(i);return}
+  if(shMode&&i===cur)shReset(i);
   toggleSel(i);
 });
 $('#selOnly').onchange=e=>$('#cues').classList.toggle('onlysel',e.target.checked);
@@ -4997,7 +5022,7 @@ async function openFiles(files){
       if(!list.length){toast('Não consegui ler as falas desse arquivo');continue}
       setCues(list); toast(cues.length+' falas carregadas'); setPane(0);
     } else if(f.type.startsWith('video/')||/\.(mp4|webm|mkv|m4v|mov)$/i.test(f.name)){
-      TH.q.length=0; mkvStop(); vlcStop(); $('#atMenu').hidden=true; if(V.src)try{URL.revokeObjectURL(V.src)}catch(_){}
+      TH.q.length=0; mkvStop(); vlcStop(); shClear(); $('#atMenu').hidden=true; if(V.src)try{URL.revokeObjectURL(V.src)}catch(_){}
       let cu=null; if(f.path&&FILESP()&&FILESP().contentUri){ try{ cu=(await Promise.race([FILESP().contentUri({path:f.path}),sleep(800).then(()=>null)])||{}).uri||null }catch(_){} }
       V._alt=cu&&f.url?f.url:null; V.src=cu||f.url||URL.createObjectURL(f); videoName=f.name; $('#vname').textContent=f.name; $('#vname').title=f.name; curVid=true; setOff(lsGet('mf-off',{})[f.name]||0); prefs.vz=lsGet('mf-vz',{})[f.name]||1; applyPrefs(); setRate(+$('#rateIn').value||1); $('#err').hidden=true; $('#hint').textContent=''; V.load(); newVid=f; curFile=f; curAudFile=null; curKey=f.name+'|'+f.size; if(XA.dataset.trk)xaDetach(); setTimeout(()=>{ if(curFile===f||(curKey===f.name+'|'+f.size))atScan(f) },300); wantSeek=posDB()[curKey]||null; xaDetach(); hideAudWarn(true); if(VLCP()&&pbMem()[curKey]){ const ws=wantSeek; setTimeout(()=>{ if(curFile===f&&!VL.on)vlcGo(ws&&ws.t||0,false,'') },50) } else audioCheck(f);
     }
@@ -5014,7 +5039,7 @@ $('#bPlay').onclick=()=>{ if(!curVid){$('#file').click();return} showUI(); V.pau
 function cueNow(){ const t=(curVid?V.currentTime:0)-off/1000; let last=-1; for(let i=0;i<cues.length;i++){ if(cues[i].s<=t+0.05)last=i; else break } return {t,last} }
 $('#bPrev').onclick=()=>{ if(!cues.length)return; const pl=curVid&&!V.paused; if(cur>=0){ goCue(Math.max(0,cur-1),pl); return } const {last}=cueNow(); goCue(Math.max(0,last),pl) };
 $('#bNext').onclick=()=>{ if(!cues.length)return; const pl=curVid&&!V.paused; if(cur>=0){ goCue(Math.min(cues.length-1,cur+1),pl); return } const {last}=cueNow(); goCue(Math.min(cues.length-1,last+1),pl) };
-$('#seek').oninput=e=>{ if(curVid&&V.duration)V.currentTime=V.duration*e.target.value/1000 };
+$('#seek').oninput=e=>{ if(curVid&&V.duration){ SH.goAt=performance.now(); V.currentTime=V.duration*e.target.value/1000; if(shMode)shReset(findCue(V.currentTime-off/1000)) } };
 function setRate(v){
   v=+v; if(!isFinite(v))v=1; v=Math.min(4,Math.max(1,Math.round(v*100)/100));
   userRate=v; V.defaultPlaybackRate=v; if(!holding)V.playbackRate=v; $('#rate').textContent=v+'×'; $('#rateIn').value=v;
@@ -5031,6 +5056,7 @@ function setOff(ms){
   off=Math.round(+ms||0); $('#offIn').value=off;
   if(videoName){const m=lsGet('mf-off',{}); if(off)m[videoName]=off; else delete m[videoName]; lsSet('mf-off',m)}
   $$('#cues .cue').forEach(el=>{const c=cues[+el.dataset.i]; const t=el.querySelector('.ts'); if(c&&t)t.textContent=fmtT(c.s+off/1000)+' – '+fmtT(c.e+off/1000)});
+  if(shMode&&curVid){ const t=V.currentTime-off/1000, i=findCue(t); SH.lastT=t; if(i!==SH.i)shReset(i) }
 }
 $('#bSync').onclick=()=>{ const b=$('#syncbox'); $('#ratebox').hidden=true; $('#zoombox').hidden=true; b.hidden=!b.hidden };
 function setVZ(v){ prefs.vz=Math.round(Math.min(3,Math.max(0.3,v))*100)/100; applyPrefs(); if(videoName){ const m=lsGet('mf-vz',{}); if(prefs.vz===1)delete m[videoName]; else m[videoName]=prefs.vz; lsSet('mf-vz',m) } }
@@ -5068,6 +5094,206 @@ V.addEventListener('seeked',gapCheck);
 $('#gapOn').checked=!!prefs.gapOn; $('#gapRate').value=String(prefs.gapRate||2);
 $('#gapOn').onchange=e=>{ prefs.gapOn=e.target.checked; lsSet('mf-prefs',prefs); if(!prefs.gapOn&&gapFast)gapEnd(); toast(prefs.gapOn?'Trechos sem fala serão acelerados':'Aceleração desligada') };
 $('#gapRate').onchange=e=>{ prefs.gapRate=+e.target.value; lsSet('mf-prefs',prefs); gapFast=false; gapCheck() };
+/* ---------- treino de fala (shadowing) ---------- */
+let shScrub=false;
+const SH={i:-1,rep:1,done:-1,seeking:false,seekAt:0,goAt:0,lastT:-1};
+const shBr=document.createElement('br'), shRepEl=document.createElement('span');
+shBr.className='shBr'; shRepEl.className='shRep';
+function shHideBadge(){
+  const p=shRepEl.parentElement;
+  if(p)p.classList.remove('shAct');
+  if(shBr.parentElement)shBr.remove();
+  if(p)shRepEl.remove();
+}
+function shHasSubs(){ return !!(cues.length&&!(cues[0]&&cues[0].sample)) }
+function shBadge(){
+  if(shMode!==2||VL.on||!curVid||!shHasSubs()||cur<0||!cues[cur]||SH.done===cur){
+    if(shRepEl.parentElement)shHideBadge();
+    return;
+  }
+  const el=$('#cues .cue[data-i="'+cur+'"]');
+  if(!el){ if(shRepEl.parentElement)shHideBadge(); return }
+  const rep=SH.i===cur?Math.min(shN,Math.max(1,SH.rep)):1;
+  const txt=rep+'/'+shN;
+  if(shRepEl.textContent!==txt)shRepEl.textContent=txt;
+  if(shRepEl.parentElement!==el){
+    if(shRepEl.parentElement)shHideBadge();
+    const ts=el.querySelector('.ts');
+    el.classList.add('shAct');
+    if(ts){ el.insertBefore(shBr,ts); ts.after(shRepEl) }
+    else el.append(shRepEl);
+  }
+}
+function shClear(){
+  SH.i=-1; SH.rep=1; SH.done=-1; SH.seeking=false; SH.seekAt=0; SH.lastT=-1;
+  if(shRepEl.parentElement)shHideBadge();
+}
+function shReset(i){
+  SH.i=typeof i==='number'?i:-1;
+  SH.rep=1; SH.done=-1; SH.seeking=false; SH.seekAt=0;
+  SH.lastT=curVid?(V.currentTime-off/1000):-1;
+  if(shMode===2)shBadge(); else if(shRepEl.parentElement)shHideBadge();
+}
+function shSyncUI(){
+  const m=prefs.shMode==='pause'||prefs.shMode==='repeat'?prefs.shMode:'off';
+  const n=Math.min(5,Math.max(1,Math.round(+prefs.shN||3)));
+  prefs.shMode=m; prefs.shN=n;
+  if(m!=='off')prefs.shLast=m;
+  shMode=m==='pause'?1:m==='repeat'?2:0;
+  shN=n;
+  if(SH.rep>shN)SH.rep=shN;
+  const s1=$('#shMode'), s2=$('#shModeV'), n1=$('#shN'), n2=$('#shNV'), nw=$('#shNWrap'), bt=$('#bShadow'), bdg=$('#shBdg');
+  if(s1)s1.value=m; if(s2)s2.value=m;
+  if(n1)n1.value=String(n); if(n2){ n2.value=String(n); n2.hidden=m!=='repeat' }
+  if(nw)nw.hidden=m!=='repeat';
+  if(bt){
+    bt.setAttribute('aria-pressed',String(m!=='off'));
+    const desc=m==='off'?'desligado':m==='pause'?'pausar no fim de cada fala':'repetir '+n+'×';
+    bt.title='Treino de fala ('+desc+'): toque para '+(m==='off'?'ligar':'desligar')+', segure para opções';
+  }
+  if(bdg){
+    bdg.hidden=m==='off';
+    if(m!=='off')bdg.textContent=m==='pause'?'⏸':n+'×';
+  }
+  if(!shMode)shClear();
+  else {
+    if(SH.i<0&&curVid&&shHasSubs()&&cur>=0){ SH.i=cur; SH.rep=1; SH.done=-1; SH.lastT=V.currentTime-off/1000 }
+    shBadge();
+  }
+}
+function shSet(mode,n,quiet){
+  if(mode==='pause'||mode==='repeat')prefs.shLast=mode;
+  prefs.shMode=mode==='pause'||mode==='repeat'?mode:'off';
+  if(n!=null)prefs.shN=Math.min(5,Math.max(1,Math.round(+n||3)));
+  lsSet('mf-prefs',prefs);
+  SH.done=-1; SH.seeking=false;
+  if(prefs.shMode==='repeat'&&curVid&&shHasSubs()&&cur>=0){ SH.i=cur; SH.rep=1 }
+  shSyncUI();
+  if(!quiet){
+    if(prefs.shMode!=='off'&&VL.on)toast('O treino de fala só funciona no reprodutor normal, não no VLC.',3500);
+    else toast(prefs.shMode==='off'?'Treino de fala desligado':prefs.shMode==='pause'?'Treino de fala: pausar no fim de cada fala':'Treino de fala: repetir '+shN+'×');
+  }
+}
+function shStep(t){
+  if(VL.on||!shHasSubs()){ if(SH.i>=0||shRepEl.parentElement)shClear(); return false }
+  if(shScrub){
+    const i=findCue(t);
+    if(i!==SH.i||SH.done>=0){ SH.i=i; SH.rep=1; SH.done=-1; SH.seeking=false; shBadge() }
+    SH.lastT=t;
+    return false;
+  }
+  if(SH.seeking){
+    const c=SH.i>=0?cues[SH.i]:null;
+    if(!c||performance.now()-SH.seekAt>1500){ SH.seeking=false }
+    else {
+      const mid=c.e-Math.min(0.08,Math.max(0.01,(c.e-c.s)*0.4));
+      if(t<mid){ SH.seeking=false; SH.lastT=t }
+      else return true;
+    }
+  }
+  if(V.paused&&!V.ended){
+    if(shMode===1&&SH.i>=0&&SH.done===SH.i&&cues[SH.i]&&Math.abs(t-cues[SH.i].e)<0.8){
+      SH.lastT=t;
+      if(cur!==SH.i)setCur(SH.i);
+      return true;
+    }
+    const i=findCue(t);
+    if(i!==SH.i){ SH.i=i; SH.rep=1; if(i!==SH.done)SH.done=-1; shBadge() }
+    SH.lastT=t;
+    return false;
+  }
+  if(SH.i>=0&&SH.done!==SH.i&&cues[SH.i]){
+    const c=cues[SH.i], dur=V.duration;
+    const ce=(dur>c.s+0.1&&isFinite(dur))?Math.min(c.e,dur-0.02):c.e;
+    const jumped=SH.lastT<c.s-0.6||(t-SH.lastT)>2.5||t<SH.lastT-0.25;
+    if(!jumped&&t>=ce){
+      if(shMode===1){
+        SH.done=SH.i; SH.lastT=t;
+        if(holding){ clearTimeout(holdT); holding=false; V.playbackRate=userRate; $('#fast').hidden=true; gapFast=false }
+        V.pause();
+        if(cur!==SH.i)setCur(SH.i);
+        return true;
+      }
+      if(shMode===2){
+        if(SH.rep<shN){
+          SH.rep++; SH.seeking=true; SH.seekAt=performance.now();
+          try{ lnLeave() }catch(e){}
+          V.currentTime=Math.max(0,c.s+off/1000+0.01);
+          if(xaOn)xaSeek(true);
+          SH.lastT=c.s+0.01;
+          if(V.paused)V.play().catch(()=>{});
+          if(cur!==SH.i)setCur(SH.i);
+          shBadge();
+          try{ lnEnter(SH.i) }catch(e){}
+          return true;
+        }
+        SH.done=SH.i;
+        shBadge();
+      }
+    } else if(!jumped&&t>=c.s-0.05&&t<ce){
+      SH.lastT=t;
+      if(cur!==SH.i){ try{ lnEnter(SH.i) }catch(e){} setCur(SH.i) }
+      return true;
+    }
+  }
+  const i=findCue(t);
+  if(i!==SH.i){
+    if(i>=0&&i!==SH.done){ SH.i=i; SH.rep=1; SH.done=-1 }
+    else if(i<0){ SH.i=-1 }
+    shBadge();
+  }
+  SH.lastT=t;
+  return false;
+}
+(()=>{
+  const sk=$('#seek');
+  const start=()=>{ shScrub=true; SH.seeking=false };
+  const stop=()=>{ if(!shScrub)return; shScrub=false; if(shMode&&curVid)shReset(findCue(V.currentTime-off/1000)) };
+  ['pointerdown','mousedown','touchstart'].forEach(ev=>sk.addEventListener(ev,start,{passive:true}));
+  ['pointerup','pointercancel','mouseup','touchend','touchcancel','blur'].forEach(ev=>window.addEventListener(ev,stop,{passive:true}));
+  sk.addEventListener('change',stop);
+  V.addEventListener('seeking',()=>{ if(!shMode||SH.seeking||shScrub||performance.now()-SH.goAt<150||performance.now()-SH.seekAt<250)return; shReset(findCue(V.currentTime-off/1000)) });
+  V.addEventListener('seeked',()=>{ if(SH.seeking&&curVid&&SH.i>=0&&cues[SH.i]&&(V.currentTime-off/1000)<cues[SH.i].e-0.02)SH.seeking=false });
+  V.addEventListener('ended',()=>{
+    if(shMode!==2||VL.on||hold||shScrub||!curVid||!shHasSubs()||SH.i<0||SH.done===SH.i||!cues[SH.i])return;
+    if(SH.rep<shN){
+      const c=cues[SH.i];
+      SH.rep++; SH.seeking=true; SH.seekAt=performance.now();
+      V.currentTime=Math.max(0,c.s+off/1000+0.01);
+      if(xaOn)xaSeek(true);
+      SH.lastT=c.s+0.01;
+      V.play().catch(()=>{});
+      if(cur!==SH.i)setCur(SH.i);
+      shBadge();
+      try{ lnEnter(SH.i) }catch(e){}
+    } else { SH.done=SH.i; shBadge() }
+  });
+  $('#shMode').onchange=e=>shSet(e.target.value,shN);
+  $('#shModeV').onchange=e=>shSet(e.target.value,shN);
+  $('#shN').onchange=e=>shSet(prefs.shMode||'repeat',+e.target.value);
+  $('#shNV').onchange=e=>shSet(prefs.shMode||'repeat',+e.target.value);
+  const bt=$('#bShadow'); let lp=null, long=false;
+  function shOpenMenu(){
+    const m=$('#atMenu'); if(m.parentElement!==document.body)document.body.appendChild(m);
+    if(!m.hidden&&m.dataset.k==='sh'){ m.hidden=true; return }
+    m.dataset.k='sh'; m.textContent='';
+    const h=document.createElement('div'); h.className='h'; h.textContent='Treino de fala'; m.append(h);
+    const add=(lbl,on,fn)=>{ const b=document.createElement('button'); b.setAttribute('role','menuitemradio'); b.setAttribute('aria-checked',String(on));
+      b.innerHTML='<span>'+(on?'●':'○')+'</span><span></span>'; b.children[1].textContent=lbl;
+      b.onclick=ev=>{ ev.stopPropagation(); m.hidden=true; fn() }; m.append(b) };
+    add('Desligado',shMode===0,()=>shSet('off',shN));
+    add('Pausar no fim de cada fala',shMode===1,()=>shSet('pause',shN));
+    for(let k=1;k<=5;k++)add('Repetir '+k+(k===1?' vez':' vezes'),shMode===2&&shN===k,()=>shSet('repeat',k));
+    const r=bt.getBoundingClientRect(); m.hidden=false; const mw=m.offsetWidth, mh=m.offsetHeight;
+    m.style.left=Math.max(12,Math.min(innerWidth-mw-12,r.right-mw))+'px';
+    m.style.top=(r.top>mh+12?r.top-mh-8:Math.min(innerHeight-mh-8,r.bottom+8))+'px';
+    setTimeout(()=>document.addEventListener('click',function cl(ev){ if(!m.contains(ev.target)&&ev.target!==bt){ m.hidden=true; document.removeEventListener('click',cl,true) } },true),0);
+  }
+  bt.addEventListener('pointerdown',()=>{ long=false; clearTimeout(lp); lp=setTimeout(()=>{ long=true; try{ navigator.vibrate&&navigator.vibrate(18) }catch(e){} shOpenMenu() },500) });
+  ['pointerup','pointercancel','pointerleave'].forEach(ev=>bt.addEventListener(ev,()=>clearTimeout(lp)));
+  bt.addEventListener('click',e=>{ if(long){ long=false; e.preventDefault(); return } showUI(); shSet(shMode?'off':(prefs.shLast==='repeat'?'repeat':'pause'),shN) });
+  bt.addEventListener('contextmenu',e=>{ e.preventDefault(); clearTimeout(lp); shOpenMenu() });
+})();
 /* ---- orientação da tela (o app gira sozinho, sem precisar destravar a rotação do aparelho) ---- */
 function ORP(){ try{ if(window.OrientMock)return window.OrientMock; if(!isNative())return null; return ORP.p||(ORP.p=window.Capacitor.registerPlugin('Orient')) }catch(e){ return null } }
 const ORN={auto:'Rotação automática',portrait:'Tela travada na vertical',landscape:'Tela travada na horizontal'};
@@ -7205,7 +7431,7 @@ const AKCOLS={sfld:'Campo de ordenação',q:'Pergunta',a:'Resposta',deck:'Baralh
 const AKSORT=[['new','Recentes','Mais recentes primeiro'],['old','Antigos','Mais antigos primeiro'],['sfld','A–Z','Ordem alfabética (campo de ordenação)'],['due','Vencimento','Por vencimento'],['ivl','Intervalo','Maior intervalo primeiro'],['lapses','Lapsos','Mais lapsos primeiro'],['mod','Alterados','Alterados por último']];
 const AKSTATE=[['','Todos'],['new','Novos'],['learn','Aprendendo'],['review','Revisão'],['due','Vencem hoje'],['susp','Suspensos'],['bury','Enterrados'],['marked','Marcados'],['flag','Com sinal']];
 const AKADDED=[[0,'Qualquer data'],[1,'Hoje'],[7,'Últimos 7 dias'],[30,'Últimos 30 dias'],[90,'Últimos 90 dias']];
-const AKRH=64, AKVER='4.23';
+const AKRH=64, AKVER='4.24';
 function akBrowser(o){
   const scr=document.createElement('section'); const col=AKN.col; if(!col){ akSnack('Importe a coleção primeiro'); return akDecksScreen() }
   let cols=lsGet('mf-an-bcols',['sfld','due']); if(!Array.isArray(cols)||cols.length<2||cols.some(k=>!AKCOLS[k]))cols=['sfld','due'];
