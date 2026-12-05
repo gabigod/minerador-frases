@@ -10,7 +10,6 @@ import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
-import android.os.Process;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Base64;
@@ -55,40 +54,8 @@ public class FilesPlugin extends Plugin {
     private static final int MAX_AUD = 12000;
     private static final long MAX_MS = 45000;
 
-    /** miniaturas: uma de cada vez, em segundo plano, para nao pesar no aparelho */
-    private static final ExecutorService THUMBS = Executors.newSingleThreadExecutor(r -> new Thread(() -> {
-        try {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
-        } catch (Throwable e) {
-            // ignora
-        }
-        r.run();
-    }));
-
-    /** enquanto um video abre ou toca, a varredura de arquivos e as miniaturas esperam (ate este instante) */
-    private static volatile long hushUntil = 0;
-
-    private static void hushWait(Scan sc) {
-        while (true) {
-            long left = hushUntil - System.currentTimeMillis();
-            if (left <= 0) return;
-            long w = Math.min(left, 100);
-            try {
-                Thread.sleep(w);
-            } catch (InterruptedException e) {
-                return;
-            }
-            if (sc != null) sc.deadline += w;
-        }
-    }
-
-    /** o app avisa que um video esta abrindo ou tocando: a varredura e as miniaturas pausam por ms (0 = solta) */
-    @PluginMethod
-    public void hush(PluginCall call) {
-        double ms = call.getDouble("ms", 0.0);
-        hushUntil = ms > 0 ? System.currentTimeMillis() + (long) Math.min(ms, 60000.0) : 0;
-        call.resolve();
-    }
+    /** miniaturas: uma de cada vez, para nao pesar no aparelho */
+    private static final ExecutorService THUMBS = Executors.newSingleThreadExecutor();
 
     private static Set<String> setOf(String... a) {
         Set<String> s = new HashSet<>();
@@ -180,7 +147,6 @@ public class FilesPlugin extends Plugin {
 
     private void walk(File dir, String root, String label, int depth, Scan sc) {
         if (depth > 12 || sc.truncated) return;
-        hushWait(sc);
         if (System.currentTimeMillis() > sc.deadline) {
             sc.truncated = true;
             return;
@@ -235,11 +201,6 @@ public class FilesPlugin extends Plugin {
             return;
         }
         new Thread(() -> {
-            try {
-                Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
-            } catch (Throwable e) {
-                // ignora
-            }
             try {
                 Scan sc = new Scan();
                 sc.deadline = System.currentTimeMillis() + MAX_MS;
@@ -419,11 +380,6 @@ public class FilesPlugin extends Plugin {
         final int w = Math.max(60, Math.min(480, call.getInt("w", 180)));
         THUMBS.execute(() -> {
             JSObject r = new JSObject();
-            if (System.currentTimeMillis() < hushUntil) {
-                r.put("skip", true);
-                call.resolve(r);
-                return;
-            }
             MediaMetadataRetriever m = new MediaMetadataRetriever();
             try {
                 if (path == null) throw new Exception("sem caminho");

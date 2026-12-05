@@ -42,8 +42,6 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.util.ArrayList;
 import java.util.Locale;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 
@@ -110,17 +108,10 @@ public class VlcPlugin extends Plugin {
         return getContext().getSharedPreferences("vlc-crash", Context.MODE_PRIVATE);
     }
 
-    /** as anotacoes de diagnostico sao gravadas em outra linha de execucao (gravar no disco na tela travava a abertura do video) */
-    private final ExecutorService crw = Executors.newSingleThreadExecutor();
-
-    private void crumb(final String s) {
-        final String t = new java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(new java.util.Date());
-        crw.execute(() -> crumbNow(t + " " + s));
-    }
-
-    private synchronized void crumbNow(String line) {
+    private synchronized void crumb(String s) {
         try {
             String old = cr().getString("crumbs", "");
+            String line = new java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(new java.util.Date()) + " " + s;
             String all = old.isEmpty() ? line : old + "\n" + line;
             String[] ls = all.split("\n");
             if (ls.length > 18) {
@@ -137,14 +128,12 @@ public class VlcPlugin extends Plugin {
         }
     }
 
-    private void active(final boolean on) {
-        crw.execute(() -> {
-            try {
-                cr().edit().putBoolean("active", on).commit();
-            } catch (Exception e) {
-                // ignora
-            }
-        });
+    private void active(boolean on) {
+        try {
+            cr().edit().putBoolean("active", on).commit();
+        } catch (Exception e) {
+            // ignora
+        }
     }
 
     /** o que aconteceu da ultima vez (e limpa) */
@@ -204,7 +193,7 @@ public class VlcPlugin extends Plugin {
         }
     }
 
-    private synchronized LibVLC lib() {
+    private LibVLC lib() {
         if (vlc == null) {
             ArrayList<String> a = new ArrayList<>();
             a.add("--audio-time-stretch");
@@ -220,20 +209,6 @@ public class VlcPlugin extends Plugin {
         JSObject o = extra == null ? new JSObject() : extra;
         o.put("type", type);
         notifyListeners("vlc", o);
-    }
-
-    /** cria o motor do VLC em segundo plano: a primeira vez demora e travava a tela ao abrir o video */
-    @PluginMethod
-    public void warm(PluginCall call) {
-        new Thread(() -> {
-            try {
-                lib();
-                crumb("VLC pronto");
-            } catch (Throwable e) {
-                crumb("VLC nao iniciou: " + e.getMessage());
-            }
-        }).start();
-        call.resolve();
     }
 
     /** procura o arquivo pelo nome e tamanho (o que o app ja abriu) */
