@@ -103,6 +103,13 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,.w:focus-visible
 #seek{flex:1;min-width:60px;accent-color:var(--accent);height:24px}
 #time{font-variant-numeric:tabular-nums;font-size:12.5px;color:var(--mute);min-width:84px;text-align:right}
 #rate{width:auto;padding:0 8px;font-size:13px;font-weight:700}
+#ratebox{box-sizing:border-box;width:min(320px,calc(100vw - 24px));padding:10px;gap:6px}
+#ratebox .lb{margin-top:0;font-size:12px}
+#ratebox .rw{width:100%;gap:4px;flex-wrap:nowrap}
+#ratebox .btn{min-width:0;padding:6px 8px;font-size:12.5px}
+#ratebox #rates .btn{flex:1}
+#ratebox #rateIn{box-sizing:border-box;width:74px;min-width:0;padding:7px 6px;font-size:12.5px}
+#ratebox #rateGo{flex:1;white-space:nowrap}
 /* painel lateral */
 #side{flex:none;width:var(--sw,clamp(260px,33vw,370px));min-height:0;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 body.nolist #side{display:none}
@@ -1004,7 +1011,6 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
     <button data-v="7"><svg viewBox="0 0 24 24"><path d="M12 3 2 11h3v9h6v-6h2v6h6v-9h3z"/></svg>Início</button>
     <button data-v="0"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>Vídeo</button>
     <button data-v="anki" class="akNav"><svg viewBox="0 0 24 24"><path d="M2.53 19.65l1.34.56v-9.03l-2.43 5.86c-.41 1.02.08 2.19 1.09 2.61zm19.5-3.7L17.07 3.98a2.01 2.01 0 0 0-1.81-1.23c-.26 0-.53.04-.79.15L7.1 5.95a2 2 0 0 0-1.08 2.6l4.96 11.97a2 2 0 0 0 2.6 1.08l7.36-3.05a1.99 1.99 0 0 0 1.09-2.6zM7.88 8.75c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-2 11c0 1.1.9 2 2 2h1.45l-3.45-8.34v6.34z"/></svg>Anki</button>
-    <button data-v="rev"><span class="bdg" id="revBdg" hidden></span><svg viewBox="0 0 24 24"><path d="M4 7h13a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM7 4h13a2 2 0 0 1 2 2v9h-2V6H7z"/></svg>Revisão</button>
     <button data-v="3"><svg viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8z"/></svg>Biblioteca</button>
     <button data-v="2"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Salvas</button>
     <button data-v="6"><svg viewBox="0 0 24 24"><path d="M4 20V10h3v10zm6.5 0V4h3v16zM17 20v-7h3v7z"/></svg>Estatísticas</button>
@@ -7352,7 +7358,7 @@ const AKCOLS={sfld:'Campo de ordenação',q:'Pergunta',a:'Resposta',deck:'Baralh
 const AKSORT=[['new','Recentes','Mais recentes primeiro'],['old','Antigos','Mais antigos primeiro'],['sfld','A–Z','Ordem alfabética (campo de ordenação)'],['due','Vencimento','Por vencimento'],['ivl','Intervalo','Maior intervalo primeiro'],['lapses','Lapsos','Mais lapsos primeiro'],['mod','Alterados','Alterados por último']];
 const AKSTATE=[['','Todos'],['new','Novos'],['learn','Aprendendo'],['review','Revisão'],['due','Vencem hoje'],['susp','Suspensos'],['bury','Enterrados'],['marked','Marcados'],['flag','Com sinal']];
 const AKADDED=[[0,'Qualquer data'],[1,'Hoje'],[7,'Últimos 7 dias'],[30,'Últimos 30 dias'],[90,'Últimos 90 dias']];
-const AKRH=64, AKVER='4.31';
+const AKRH=64, AKVER='4.32';
 function akBrowser(o){
   const scr=document.createElement('section'); const col=AKN.col; if(!col){ akSnack('Importe a coleção primeiro'); return akDecksScreen() }
   let cols=lsGet('mf-an-bcols',['sfld','due']); if(!Array.isArray(cols)||cols.length<2||cols.some(k=>!AKCOLS[k]))cols=['sfld','due'];
