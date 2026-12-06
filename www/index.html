@@ -103,13 +103,13 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,.w:focus-visible
 #seek{flex:1;min-width:60px;accent-color:var(--accent);height:24px}
 #time{font-variant-numeric:tabular-nums;font-size:12.5px;color:var(--mute);min-width:84px;text-align:right}
 #rate{width:auto;padding:0 8px;font-size:13px;font-weight:700}
-#ratebox{box-sizing:border-box;width:min(320px,calc(100vw - 24px));padding:10px;gap:6px}
-#ratebox .lb{margin-top:0;font-size:12px}
+#ratebox{box-sizing:border-box;width:min(250px,calc(100vw - 24px));padding:8px;gap:4px}
+#ratebox .lb{margin-top:0;font-size:11.5px}
 #ratebox .rw{width:100%;gap:4px;flex-wrap:nowrap}
-#ratebox .btn{min-width:0;padding:6px 8px;font-size:12.5px}
+#ratebox .btn{min-width:0;min-height:32px;padding:4px 5px;font-size:11.5px;line-height:1.15}
 #ratebox #rates .btn{flex:1}
-#ratebox #rateIn{box-sizing:border-box;width:74px;min-width:0;padding:7px 6px;font-size:12.5px}
-#ratebox #rateGo{flex:1;white-space:nowrap}
+#ratebox #rateIn{box-sizing:border-box;width:64px;min-width:0;min-height:32px;padding:5px 4px;font-size:11.5px}
+#ratebox #rateGo{flex:1;white-space:nowrap;font-size:11.5px}
 /* painel lateral */
 #side{flex:none;width:var(--sw,clamp(260px,33vw,370px));min-height:0;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 body.nolist #side{display:none}
@@ -7358,7 +7358,7 @@ const AKCOLS={sfld:'Campo de ordenação',q:'Pergunta',a:'Resposta',deck:'Baralh
 const AKSORT=[['new','Recentes','Mais recentes primeiro'],['old','Antigos','Mais antigos primeiro'],['sfld','A–Z','Ordem alfabética (campo de ordenação)'],['due','Vencimento','Por vencimento'],['ivl','Intervalo','Maior intervalo primeiro'],['lapses','Lapsos','Mais lapsos primeiro'],['mod','Alterados','Alterados por último']];
 const AKSTATE=[['','Todos'],['new','Novos'],['learn','Aprendendo'],['review','Revisão'],['due','Vencem hoje'],['susp','Suspensos'],['bury','Enterrados'],['marked','Marcados'],['flag','Com sinal']];
 const AKADDED=[[0,'Qualquer data'],[1,'Hoje'],[7,'Últimos 7 dias'],[30,'Últimos 30 dias'],[90,'Últimos 90 dias']];
-const AKRH=64, AKVER='4.32';
+const AKRH=64, AKVER='4.33';
 function akBrowser(o){
   const scr=document.createElement('section'); const col=AKN.col; if(!col){ akSnack('Importe a coleção primeiro'); return akDecksScreen() }
   let cols=lsGet('mf-an-bcols',['sfld','due']); if(!Array.isArray(cols)||cols.length<2||cols.some(k=>!AKCOLS[k]))cols=['sfld','due'];
