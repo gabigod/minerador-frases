@@ -430,6 +430,7 @@ body{font-size:14px;letter-spacing:-.003em}
 .w.u .t{border-bottom:0;background:linear-gradient(#f0556a,#f0556a) left bottom/100% 2.5px no-repeat;border-radius:1px}
 .w.ay .t{border-bottom:0;background:linear-gradient(#f2c230,#f2c230) left bottom/100% 2.5px no-repeat}
 .w.ao .t{border-bottom:0;background:linear-gradient(#ff8a3d,#ff8a3d) left bottom/100% 2.5px no-repeat}
+.w.aik .t{border-bottom:0;background:linear-gradient(#38bdf8,#38bdf8) left bottom/100% 2.5px no-repeat}
 #sub{font-weight:600;text-shadow:0 1px 2px #000,0 0 10px rgba(0,0,0,.85),0 0 2px #000}
 #sub .w .g{color:#e7e1ff;font-weight:500}
 #cues .w .g{color:var(--accent);opacity:.9}
@@ -2787,12 +2788,38 @@ function akNorm(w){ w=String(w||''); if(/(하다|되다)$/.test(w)&&w.length-2>=
 function akIds(k){ const a=AK.ids[k]||[], b=AK.ids[akNorm(k)]||[]; return [...new Set(a.concat(b))] }
 const akHas=k=>!!(AK.st[k]||AK.st[akNorm(k)]);
 function akSt(k){ const f=AK.forgot[k]||AK.forgot[akNorm(k)]; if(f&&Date.now()-f<7*864e5)return 'o'; return AK.st[k]||AK.st[akNorm(k)]||'' }
-function isUnk(k){ const st=akSt(k); if(st==='y'||st==='o')return true; if(st==='m')return false; return !known.has(k) }
-function isKn(k){ return known.has(k)||akSt(k)==='m' }
-function isRed(k){ return !known.has(k)&&!akSt(k) }
+const AIK=lsGet('mf-aiknown',{}), AIKD=lsGet('mf-aikchecked',{});
+function aikBaseKnown(k){ return known.has(k)||akSt(k)==='m' }
+function aikKnown(k){ const st=akSt(k), lemma=AIK[k]; return st!=='y'&&st!=='o'&&typeof lemma==='string'&&aikBaseKnown(lemma) }
+function aikSave(){
+  const trim=(o,max)=>{ const ks=Object.keys(o); if(ks.length>max)ks.slice(0,ks.length-max).forEach(k=>delete o[k]) };
+  trim(AIK,20000); trim(AIKD,12000); lsSet('mf-aiknown',AIK); lsSet('mf-aikchecked',AIKD); syncDirty();
+}
+function aikMerge(forms,checked){
+  for(const [surface,lemma] of Object.entries(forms||{}))if(typeof lemma==='string'&&aikBaseKnown(lemma))AIK[surface]=lemma;
+  Object.assign(AIKD,checked||{}); aikSave();
+}
+function isUnk(k){ const st=akSt(k); if(st==='y'||st==='o')return true; if(st==='m')return false; if(aikKnown(k))return false; return !known.has(k) }
+function isKn(k){ return known.has(k)||akSt(k)==='m'||aikKnown(k) }
+function isRed(k){ return !known.has(k)&&!akSt(k)&&!aikKnown(k) }
 const akCls=k=>{ const st=akSt(k); return st==='o'?' ao':st==='y'?' ay':'' };
 const NAMES=new Set(lsGet('mf-names',[]));
 const NPARTS=['이랑','한테','에게','께서','이가','이는','이를','이도','이야','이의','씨','님','가','는','은','이','을','를','도','의','와','과','랑','아','야','만'];
+const AIKSUF=[...new Set([...MORPH.map(x=>x.normalize('NFC')),...PARTS,...NPARTS])].sort((a,b)=>b.length-a.length);
+function aikCandidates(surface){
+  const found=new Set(), seen=new Set([surface]); let layer=[surface];
+  for(let depth=0;depth<2&&layer.length;depth++){
+    const next=[];
+    for(const w of layer)for(const suf of AIKSUF){
+      if(w.length<=suf.length+1||!w.endsWith(suf))continue;
+      const base=w.slice(0,-suf.length); if(seen.has(base))continue; seen.add(base);
+      if(aikBaseKnown(base))found.add(base);
+      if(depth===0&&base.length>1)next.push(base);
+    }
+    layer=next;
+  }
+  return [...found].sort((a,b)=>b.length-a.length).slice(0,6);
+}
 function nameOf(w){ if(NAMES.has(w))return w; for(const p of NPARTS){ if(w.length>p.length+1&&w.endsWith(p)&&NAMES.has(w.slice(0,-p.length)))return w.slice(0,-p.length) } return null }
 function addName(base){ if(!base||NAMES.has(base))return false; NAMES.add(base); lsSet('mf-names',[...NAMES]); known.add(base); saveKnown(); cache.clear(); return true }
 function _analyze(w){
@@ -2818,7 +2845,7 @@ function gloss(lemma){
   let t=s[0][1].replace(/^[.\s]*(\d+\.\s*)?/,'').replace(/【[^】]*】|《[^》]*》|『[^』]*』|〔[^〕]*〕/g,' ').replace(/\s+/g,' ').trim().split(/[;,]/)[0].trim()||s[0][1].slice(0,30);
   return t;
 }
-function keyOf(surface){const a=analyze(surface);return a?a.lemma:surface}
+function keyOf(surface){ if(aikKnown(surface))return AIK[surface]; const a=analyze(surface);return a?a.lemma:surface}
 
 /* ---------- legendas ---------- */
 function decodeText(buf){
@@ -2863,8 +2890,8 @@ function parseSub(text){
 
 /* ---------- desenhar palavras ---------- */
 function wordEl(m,gl,line){
-  const a=analyze(m), k=a?a.lemma:m, el=document.createElement('span');
-  el.className='w'+(isUnk(k)?' u':'')+akCls(k)+(NAMES.has(k)?' nm':''); el.dataset.s=m; el.dataset.k=k; el.tabIndex=0; el.setAttribute('role','button');
+  const a=analyze(m), k=keyOf(m), el=document.createElement('span');
+  el.className='w'+(isUnk(k)?' u':'')+akCls(k)+(NAMES.has(k)?' nm':'')+(aikKnown(m)?' aik':''); el.dataset.s=m; el.dataset.k=k; el.tabIndex=0; el.setAttribute('role','button');
   const t=document.createElement('span'); t.className='t'; t.textContent=m; el.append(t);
   if(gl&&isUnk(k)&&glOk(k))addGloss(el,m,a,line);
   return el;
@@ -2882,21 +2909,26 @@ function addGloss(el,m,a,line){
 let GLA={}, GLC={}, glaCues=null, glaBusy=false, glaWait=0, glaT=0; const glaDone=new Set();
 function glaSave(){ syncDirty(); if(!store.ok)return; clearTimeout(glaT); glaT=setTimeout(()=>{ const ks=Object.keys(GLA); if(ks.length>60000)ks.slice(0,ks.length-60000).forEach(k=>delete GLA[k]); tx('kv','readwrite',s=>s.put(GLA,'gla')).catch(()=>{}); const kc=Object.keys(GLC); if(kc.length>150000)kc.slice(0,kc.length-150000).forEach(k=>delete GLC[k]); tx('kv','readwrite',s=>s.put(GLC,'glc')).catch(()=>{}) },1500) }
 function glaMissing(i){ return glaMissingLine(cues[i].t) }
-function glaMissingLine(line){ const out=[]; for(const m of line.match(/[가-힣]+/g)||[]){ const a=analyze(m), k=a?a.lemma:m; if(!isUnk(k)||GLC[m+'|'+line])continue; const g=a&&G[a.lemma]; if(!g&&GLA[m])continue;
-  out.push({m,line,opts:g?[...new Set(g.map(x=>x[1].split(/[;,]/)[0].trim()).filter(Boolean))].slice(0,6):null}) } return out }
+function glaMissingLine(line){ const out=[]; for(const m of line.match(/[가-힣]+/g)||[]){ const a=analyze(m), k=keyOf(m), ck=m+'|'+line; if(!isUnk(k))continue; const candidates=AIKD[ck]?[]:aikCandidates(m); if(GLC[ck]&&(!candidates.length||AIKD[ck]))continue; const g=a&&G[a.lemma]; if(!g&&GLA[m]&&(!candidates.length||AIKD[ck]))continue;
+  out.push({m,line,known:candidates,opts:g?[...new Set(g.map(x=>x[1].split(/[;,]/)[0].trim()).filter(Boolean))].slice(0,6):null}) } return out }
 async function glossItems(items,role,label){
     const c=aiCfg(), gem=/googleapis/.test(c.url);
-    const usr=items.map((it,n)=>(n+1)+'. '+it.m+'  (line: '+it.line+')'+(it.opts&&it.opts.length>1?'  (dictionary options: '+it.opts.join(' / ')+')':'')).join('\n');
-    const body={messages:[{role:'system',content:'You gloss Korean words for a learner. For each numbered word, give a very short English meaning (1-3 words) that fits how it is used in its line. If dictionary options are listed, prefer the option that fits the line. If the word is clearly a person\'s name (given name, full name or nickname) in its line, answer exactly NAME:<the name without particles or titles>, e.g. NAME:민수. Reply ONLY with a JSON object mapping each item number to its meaning, like {"1":"...","2":"..."}.'},{role:'user',content:usr}],temperature:0.1,max_tokens:gem?2500:900,stream:false};
+    const usr=items.map((it,n)=>(n+1)+'. '+it.m+'  (line: '+it.line+')'+(it.known&&it.known.length?'  (known word candidates: '+it.known.join(' / ')+')':'')+(it.opts&&it.opts.length>1?'  (dictionary options: '+it.opts.join(' / ')+')':'')).join('\n');
+    const body={messages:[{role:'system',content:'You gloss Korean words for a learner. For each numbered word, give a very short English meaning (1-3 words) that fits how it is used in its line. If dictionary options are listed, prefer the option that fits the line. If the word is clearly a person\'s name (given name, full name or nickname) in its line, answer exactly NAME:<the name without particles or titles>, e.g. NAME:민수. Otherwise, when known word candidates are listed, if the word is clearly an inflected/conjugated form of exactly one of those same Korean words (same lemma, not merely a related word), answer exactly KNOWN:<candidate copied exactly>. Do not guess or choose a candidate just because it is related. If neither applies, give its short English meaning. Reply ONLY with a JSON object mapping each item number to its result, like {"1":"...","2":"..."}.'},{role:'user',content:usr}],temperature:0.1,max_tokens:gem?2500:900,stream:false};
     if(gem)body.reasoning_effort='low';
     if(label)body._label=label; const d=await aiChat(body,c,role||'rapido'); const ch=d&&d.choices&&d.choices[0];
     let t=String((ch&&(ch.message?ch.message.content:ch.text))||'').replace(/<think>[\s\S]*?<\/think>/g,'');
     const o=JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1));
-    let newNames=0;
-    items.forEach((it,n)=>{ let v=o[String(n+1)]; if(v==null)v=o[it.m]; if(typeof v!=='string'||!v.trim())return; v=v.trim();
+    let newNames=0, newForms=0, checkedForms=0;
+    items.forEach((it,n)=>{ let v=o[String(n+1)]; if(v==null)v=o[it.m]; if(typeof v!=='string'||!v.trim())return; v=v.trim(); const ck=it.m+'|'+it.line;
       const nm=v.match(/^NAME\s*:\s*([가-힣]+)/i);
-      if(nm){ if(prefs.autoNames!==false){ let b=nm[1]; if(!it.m.startsWith(b))b=it.m; if(addName(b))newNames++ } GLC[it.m+'|'+it.line]='(name)'; return }
-      v=v.slice(0,32); GLC[it.m+'|'+it.line]=v; if(!it.opts)GLA[it.m]=v });
+      if(nm){ if(it.known&&it.known.length){AIKD[ck]=true;checkedForms++} if(prefs.autoNames!==false){ let b=nm[1]; if(!it.m.startsWith(b))b=it.m; if(addName(b))newNames++ } GLC[ck]='(name)'; return }
+      const km=v.match(/^KNOWN\s*:\s*([가-힣]+)/i);
+      if(km){ const lemma=km[1]; if(it.known&&it.known.includes(lemma)&&aikBaseKnown(lemma)){ if(AIK[it.m]!==lemma)newForms++; AIK[it.m]=lemma; AIKD[ck]=true; checkedForms++; delete GLC[ck] } return }
+      if(it.known&&it.known.length){AIKD[ck]=true;checkedForms++}
+      v=v.slice(0,32); GLC[ck]=v; if(!it.opts)GLA[it.m]=v });
+    if(checkedForms||newForms)aikSave();
+    if(newForms){ refreshWords(); rerenderSub(); toast(newForms+(newForms===1?' forma conhecida reconhecida pela IA':' formas conhecidas reconhecidas pela IA')) }
     if(newNames){ refreshWords(); renderNames(); toast(newNames+(newNames>1?' nomes marcados':' nome marcado')+' como conhecido') }
     glaSave();
 }
@@ -2961,7 +2993,7 @@ function findCue(t){
 function refreshWords(){
   $$('.w').forEach(el=>{
     const k=keyOf(el.dataset.s); el.dataset.k=k; const u=isUnk(k), ast=akSt(k);
-    el.classList.toggle('u',u); el.classList.toggle('ay',ast==='y'); el.classList.toggle('ao',ast==='o'); el.classList.toggle('nm',NAMES.has(k));
+    el.classList.toggle('u',u); el.classList.toggle('ay',ast==='y'); el.classList.toggle('ao',ast==='o'); el.classList.toggle('nm',NAMES.has(k)); el.classList.toggle('aik',aikKnown(el.dataset.s));
     const g=el.querySelector('.g'); if(g)g.remove();
     if(u&&prefs.gloss&&glOk(k))addGloss(el,el.dataset.s,analyze(el.dataset.s),lineOf(el));
   });
@@ -3551,7 +3583,7 @@ function dictPeek(w,anchor){
   pk.style.left=x+'px'; pk.style.top=y+'px' }
 function openSheet(surface,sentence,cueIdx,orig){
   peekClose();
-  const a=analyze(surface), key=a?a.lemma:surface, sh=$('#sheet');
+  const inferred=aikKnown(surface)?AIK[surface]:null, a=inferred?{lemma:inferred,kind:'forma reconhecida pela IA'}:analyze(surface), key=a?a.lemma:surface, sh=$('#sheet');
   wasPlaying=curVid&&!V.paused; if(wasPlaying)V.pause();
   const ctx=sheetCtx={surface,key,a,sentence,cueIdx};
   sh.textContent=''; sh.classList.remove('lst');
@@ -5355,7 +5387,7 @@ $('#txtIn').onchange=async e=>{ const fs=[...e.target.files]; e.target.value='';
   showAdd(addFromText(t)); toast('Palavras do arquivo adicionadas') };
 async function doBackup(){
   const pr=Object.assign({},prefs); delete pr.olKey; delete pr.gKeys; delete pr.syTok;
-  const data={app:'minerador-frases',ver:1,names:[...NAMES],at:new Date().toISOString(),known:[...known],cards,gla:GLA,glc:GLC,ai:{cache:AI.cache,saved:AI.saved},pos:lsGet('mf-pos',{}),seen:lsGet('mf-seen',{}),off:lsGet('mf-off',{}),deck:lsGet('mf-deck',''),prefs:pr,stat:stSnapOut()};
+  const data={app:'minerador-frases',ver:1,names:[...NAMES],at:new Date().toISOString(),known:[...known],aik:AIK,aikd:AIKD,cards,gla:GLA,glc:GLC,ai:{cache:AI.cache,saved:AI.saved},pos:lsGet('mf-pos',{}),seen:lsGet('mf-seen',{}),off:lsGet('mf-off',{}),deck:lsGet('mf-deck',''),prefs:pr,stat:stSnapOut()};
   const blob=new Blob([JSON.stringify(data)],{type:'application/json'}); const d=new Date();
   const name='minerador-copia-'+d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')+'.json';
   await deliver(blob,name,'Salvar a cópia do Minerador');
@@ -5369,7 +5401,7 @@ $('#bRestore').onclick=()=>$('#bakIn').click();
 $('#bakIn').onchange=async e=>{ const f=e.target.files&&e.target.files[0]; e.target.value=''; if(!f)return;
   try{
     const d=JSON.parse(await f.text()); if(!d||d.app!=='minerador-frases')throw new Error('esse arquivo não é uma cópia do Minerador');
-    const k0=known.size; (d.known||[]).forEach(w=>known.add(w)); saveKnown(); try{ stMerge(d.stat) }catch(e){}
+    const k0=known.size; (d.known||[]).forEach(w=>known.add(w)); saveKnown(); aikMerge(d.aik,d.aikd); try{ stMerge(d.stat) }catch(e){}
     (d.names||[]).forEach(n=>NAMES.add(n)); lsSet('mf-names',[...NAMES]); cache.clear(); renderNames();
     let nc=0; const have=new Set(cards.map(c=>c.id)); for(const c of d.cards||[]){ if(c&&c.id!=null&&!have.has(c.id)){ cards.push(c); nc++; await saveCardDB(c) } } cards.sort((a,b)=>b.at-a.at);
     Object.assign(GLA,d.gla||{}); Object.assign(GLC,d.glc||{}); glaSave();
@@ -5386,7 +5418,7 @@ $('#bakIn').onchange=async e=>{ const f=e.target.files&&e.target.files[0]; e.tar
 /* ---------- sincronização pelo GitHub Gist ---------- */
 const SY={busy:false};
 const GIST_DESC='minerador-frases-sync-v2';   /* a v2 não lê nem mexe no Gist antigo */
-function snapshot(){ return {app:'minerador-frases',ver:3,at:Date.now(),known:[...known],kdel:KDEL,kre:KRE,names:[...NAMES],
+function snapshot(){ return {app:'minerador-frases',ver:3,at:Date.now(),known:[...known],kdel:KDEL,kre:KRE,names:[...NAMES],aik:AIK,aikd:AIKD,
   gla:GLA,glc:GLC,ai:{cache:AI.cache,saved:AI.saved},pos:lsGet('mf-pos',{}),seen:lsGet('mf-seen',{}),off:lsGet('mf-off',{}),stat:stSnapOut()} }
 async function mergeSnap(d){
   let nk=0, nc=0; try{ stMerge(d.stat) }catch(e){}
@@ -5397,6 +5429,7 @@ async function mergeSnap(d){
   for(const w of d.known||[]){ if(!known.has(w)&&!isDel(w)){known.add(w);nk++} }
   for(const w of [...known])if(isDel(w))known.delete(w);
   for(const w of Object.keys(KRE))if(!isDel(w)&&!known.has(w)&&(d.known||[]).includes(w)){known.add(w)}
+  aikMerge(d.aik,d.aikd);
   knownPrev=null; saveKnown(); knownPrev=new Set(known);
   (d.names||[]).forEach(n=>NAMES.add(n)); lsSet('mf-names',[...NAMES]);
   Object.assign(GLA,d.gla||{}); Object.assign(GLC,d.glc||{}); glaSave();
