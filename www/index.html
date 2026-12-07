@@ -6232,7 +6232,14 @@ const CH=(function(){
   const MES=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'], DIA=['dom','seg','ter','qua','qui','sex','sáb'];
   const css=document.createElement('style'); css.textContent=`
 .sx{--s1:#8b5cf6;--s1b:#b39cfb;--mb:#6a52c4;--sel:#6d3fe0;--s2:#d95926;--s3:#199e70;--good:#0ca30c;--crit:#d03b3b;--surf:#000;--grid:#1b1b27;--axis:#34344a;--txt:#ededf2;--mut:#9696ab;--bd:#272731;--h0:#17171f;--h1:#4a3a8f;--h2:#6a4fd0;--h3:#8b5cf6;--h4:#b39cfb;display:flex;flex-direction:column;gap:12px;min-width:0}
-.sx.ank{--s1:#3987e5;--s1b:#86b6ef;--mb:#3a6db5;--sel:#2f6fd6;--surf:#000;--grid:#1e1e1e;--axis:#3a3a3a;--txt:#f0f0f0;--mut:#9e9e9e;--bd:#2a2a2a;--h0:#1a1a1a;--h1:#1d3b66;--h2:#245a9e;--h3:#3987e5;--h4:#86b6ef;font-family:Roboto,"Noto Sans KR",system-ui,sans-serif}
+.sx.ank{--s1:#86c3e8;--s1b:#b4def5;--mb:#557e9a;--sel:#438bb8;--surf:#353535;--grid:#505050;--axis:#777;--txt:#f5f5f5;--mut:#c0c0c0;--bd:#4a4a4a;--h0:#252525;--h1:#31536a;--h2:#4b7895;--h3:#72a8c8;--h4:#a6d2ec;font-family:Roboto,"Noto Sans KR",system-ui,sans-serif}
+.akx-inline{display:block;width:100%;min-width:0;margin-top:10px}
+.akx-inline-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 2px 10px;padding:0 0 8px;border-bottom:1px solid var(--line)}
+.sx .akx-inline-head h3{margin:0!important;padding:0!important;border:0!important;font-size:22px!important;font-weight:600;color:var(--fg)}
+.akx-inline-head select{width:auto;max-width:58%;min-width:120px;min-height:36px;padding:5px 8px;font:inherit;font-size:13px}
+.akx-inline-bd{width:100%;min-width:0}
+.akx-empty{padding:16px;border:1px solid #4a4a4a;border-radius:12px;background:#353535;color:#d0d0d0;line-height:1.5}
+@media(max-width:420px){.sx .akx-inline-head h3{font-size:19px!important}.akx-inline-head select{max-width:52%;min-width:108px;font-size:12px}}
 .sx *{box-sizing:border-box}
 .sx h3{margin:6px 2px 0!important;padding:0!important;border:0!important;font-size:13px!important;font-weight:700;color:var(--txt)!important;letter-spacing:.2px}
 .sx .stSeg{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 2px;padding:2px 0}
@@ -6507,6 +6514,7 @@ const sxDelta=(a,b,fmt)=>{ if(!(b>0))return {}; const p=Math.round(100*(a-b)/b);
 function stRender(){
   const box=$('#stBox'); if(!box)return; const pn=$('#p6');
   if(!box.clientWidth){ if(pane===6&&SX.tries++<12)setTimeout(stRender,60); return } SX.tries=0;
+  const oldAnki=box._akxInline; if(oldAnki&&oldAnki._close)oldAnki._close(); box._akxInline=null;
   const ctx=SX.demo?stDemoCtx():stCtx(), W=Math.max(230,Math.min(716,box.clientWidth-28-26)), E=CH.E, rk=SX.rng, R=stCalc(ctx,rk), T=ctx.days[ctx.today]||{}, S=stStreaks(ctx);
   const keep=pn?pn.scrollTop:0, root=document.createElement('div'); root.className='sx'; const add=x=>{ if(typeof x==='string')root.insertAdjacentHTML('beforeend',x); else root.append(x) };
   const real=!ctx.demo&&Object.keys(ctx.days).filter(k=>stAct(ctx,k)).length;
@@ -6573,8 +6581,9 @@ function stRender(){
     add(CH.card({title:'Biblioteca',sub:L.length?L.length+' vídeo'+(L.length===1?'':'s')+' no histórico':'vídeos que você abriu',html:L.length?CH.seg([{t:'Terminados',s:'viu 90% ou mais',v:fin,c:'var(--s1)'},{t:'Em andamento',s:'entre 5% e 90%',v:run,c:'var(--h2)'},{t:'Só começados',s:'menos de 5%',v:st,c:'var(--h1)'}]):'<div class="sxe">Abra um vídeo para ele aparecer aqui.</div>'})) }
   { const rows=ctx.top.map(x=>({name:x.w,lang:'ko',inl:1,v:x.n,vt:x.n+'×',sub:(x.g?x.g:'')+(x.k?(x.g?' · ':'')+'já conhecida':'')}));
     add(CH.card({title:'Palavras que você mais consulta',sub:'de sempre',html:CH.hbars(rows,'Toque nas palavras da legenda e as mais consultadas aparecem aqui.'),table:{head:['Palavra','Consultas'],rows:ctx.top.map(x=>[x.w+(x.g?' — '+x.g:''),String(x.n)])}})) }
-  add('<div class="note">Tempo, falas, consultas, horários e vídeos contam a partir da versão 2.1 e somam todos os aparelhos sincronizados. Os números do Anki ficam no próprio Anki: menu → Mais estatísticas.</div>');
-  box.textContent=''; box.append(root);
+  add('<div class="note">Tempo, falas, consultas, horários e vídeos contam a partir da versão 2.1 e somam todos os aparelhos sincronizados.</div>');
+  const ankiStats=akStatsExtra(undefined,true); add(ankiStats);
+  box.textContent=''; box.append(root); box._akxInline=ankiStats;
   box.querySelectorAll('.stSeg button[data-r]').forEach(b=>b.onclick=()=>{ SX.rng=b.dataset.r; lsSet('mf-str',SX.rng); stRender() });
   box.querySelectorAll('.stSeg button[data-m]').forEach(b=>b.onclick=()=>{ SX.m=b.dataset.m; lsSet('mf-stm2',SX.m); stRender() });
   box.querySelectorAll('.stSeg button[data-v]').forEach(b=>b.onclick=()=>{ SX.vm=b.dataset.v; lsSet('mf-stv',SX.vm); stRender() });
@@ -7238,7 +7247,6 @@ function akDrawer(on){ const ak=akRoot(), d=ak.querySelector('.drw'), s=ak.query
     it(AKI.decks,'Baralhos',()=>{ while(AKU.stack.length>1)akBack() },AKU.stack.length===1);
     it(AKI.list,'Navegador de cartões',()=>akPush(akBrowser({})));
     it(AKI.stats,'Estatísticas',()=>akPush(akWeb('graphs')));
-    it(AKI.stats,'Mais estatísticas',()=>akPush(akStatsExtra()));
     it(AKI.gear,'Configurações',()=>akPush(akSettings()));
     nav.append(document.createElement('hr'));
     it(AKI.sync,'Sincronizar',()=>anSyncUI());
@@ -7290,7 +7298,6 @@ function akDecksScreen(){
     AKN.col?{t:'Exportar para o Anki',f:()=>akExport()}:null,
     AKN.col?{t:'Navegador de cartões',f:()=>akPush(akBrowser({}))}:null,
     AKN.col?{t:'Estatísticas',f:()=>akPush(akWeb('graphs'))}:null,
-    AKN.col?{t:'Mais estatísticas',f:()=>akPush(akStatsExtra())}:null,
     {t:'Configurações',f:()=>akPush(akSettings())},
   ]));
   scr.append(akBar('Anki',{menu:true,right:[syncB,moreB]}));
@@ -7352,7 +7359,7 @@ async function akCustomStudy(d){
 /* ---- tela: visão geral do baralho (opções de estudo) ---- */
 function akOverview(did){
   const scr=document.createElement('section'); const col=AKN.col; const d=col.decks.get(did); if(!d)return akDecksScreen();
-  const more=akBtn(AKI.more,'Mais opções',()=>akMenu(more,[{t:'Opções do baralho',f:()=>akPush(akWeb('deck-options',did))},{t:'Estudo personalizado',f:()=>akCustomStudy(d)},{t:'Navegar',f:()=>akPush(akBrowser({search:'deck:"'+d.name+'"'}))},{t:'Estatísticas',f:()=>akPush(akWeb('graphs',did))},{t:'Mais estatísticas',f:()=>akPush(akStatsExtra(did))}]));
+  const more=akBtn(AKI.more,'Mais opções',()=>akMenu(more,[{t:'Opções do baralho',f:()=>akPush(akWeb('deck-options',did))},{t:'Estudo personalizado',f:()=>akCustomStudy(d)},{t:'Navegar',f:()=>akPush(akBrowser({search:'deck:"'+d.name+'"'}))},{t:'Estatísticas',f:()=>akPush(akWeb('graphs',did))}]));
   scr.append(akBar(d.name.split('::').pop(),{right:[more]}));
   const bd=document.createElement('div'); bd.className='bd'; scr.append(bd);
   const render=()=>{ AKN.counts=null; const c=anCounts().get(did)||{new:0,learning:0,review:0}; const any=c.new+c.learning+c.review>0;
@@ -7953,23 +7960,33 @@ function anxTarget(col,ids){ if(!col.conf||!col.conf.fsrs)return null; const cnt
   for(const c of col.cards.values()){ if(c.type!==2||!anxIn(c,ids))continue; const dk=col.decks.get(c.odid||c.did); if(!dk)continue; const cf=SRSX.confOf(col,dk), v=dk.desiredRetention!=null?dk.desiredRetention:cf.c.desiredRetention; if(v==null)continue; cnt.set(v,(cnt.get(v)||0)+1) }
   let best=null, bn=0; for(const [v,k] of cnt)if(k>bn){ best=v; bn=k } return best }
 
-function akStatsExtra(did){
-  const scr=document.createElement('section'); scr.setAttribute('aria-label','Mais estatísticas');
-  const S={did:did==null?null:did,rng:lsGet('mf-akx-r','30'),m:lsGet('mf-akx-m','n'),A:null,ST:null,tg:null,tm:null};
+function akStatsExtra(did,inline){
+  inline=!!inline;
+  const scr=document.createElement('section'); scr.setAttribute('aria-label',inline?'Estatísticas do Anki':'Mais estatísticas'); if(inline)scr.className='akx-inline';
+  const savedDid=inline?lsGet('mf-akx-inline-did',AKN.did):did;
+  const S={did:savedDid==='all'?null:savedDid==null?null:+savedDid,rng:lsGet('mf-akx-r','30'),m:lsGet('mf-akx-m','n'),A:null,ST:null,tg:null,tm:null};
   if(!SX_R[S.rng])S.rng='30'; if(!{n:1,ms:1,nw:1}[S.m])S.m='n';
   const ti=document.createElement('span'), t1=document.createElement('span'), t2=document.createElement('small'); t1.textContent='Mais estatísticas'; ti.append(t1,t2);
   const pickB=akBtn(AKI.decks,'Escolher baralho',async()=>{ const col=AKN.col; if(!col)return;
     const hasDef=[...col.cards.values()].some(c=>c.did===1), list=[{t:'Coleção inteira',v:'all',sel:S.did==null}];
     [...col.decks.values()].filter(d=>!d.dyn&&(d.id!==1||hasDef)).sort((a,b)=>SRSX.cmpNames(a.name,b.name)).forEach(d=>list.push({t:d.name,v:String(d.id),sel:S.did===d.id}));
     const v=await akDialog({title:'Estatísticas de',list}); if(v==null)return; S.did=v==='all'?null:+v; S.A=null; render() });
-  scr.append(akBar(ti,{right:[pickB]}));
-  const bd=document.createElement('div'); bd.className='bd'; scr.append(bd);
+  let scopeSel=null;
+  if(inline){ const hd=document.createElement('div'); hd.className='akx-inline-head'; const title=document.createElement('h3'); title.textContent='Estatísticas do Anki'; scopeSel=document.createElement('select'); scopeSel.className='inp'; scopeSel.setAttribute('aria-label','Baralho das estatísticas do Anki'); hd.append(title,scopeSel); scr.append(hd);
+    scopeSel.onchange=()=>{ S.did=scopeSel.value==='all'?null:+scopeSel.value; lsSet('mf-akx-inline-did',S.did==null?'all':S.did); S.A=null; render() };
+  } else scr.append(akBar(ti,{right:[pickB]}));
+  const bd=document.createElement('div'); bd.className=inline?'akx-inline-bd':'bd'; scr.append(bd);
+  const updateScope=col=>{ if(!scopeSel)return; scopeSel.textContent=''; const addOpt=(v,t)=>{ const o=document.createElement('option'); o.value=String(v); o.textContent=t; scopeSel.append(o) };
+    if(!col){addOpt('','Sem coleção do Anki');scopeSel.disabled=true;return} scopeSel.disabled=false; addOpt('all','Coleção inteira');
+    [...col.decks.values()].filter(d=>!d.dyn).sort((a,b)=>SRSX.cmpNames(a.name,b.name)).forEach(d=>addOpt(d.id,d.name));
+    if(S.did!=null&&!col.decks.has(S.did))S.did=AKN.did||null; scopeSel.value=S.did==null?'all':String(S.did);
+  };
   const load=()=>{ const col=AKN.col, d=S.did!=null?col.decks.get(S.did):null; if(S.did!=null&&!d)S.did=null; const ids=anxIds(col,S.did), tm=anTiming();
     S.tm=tm; S.ST=anxState(col,tm,ids); S.A=anxCompute(col,tm,ids,S.ST.maduros); S.tg=anxTarget(col,ids) };
   const render=(reuse)=>{
     const col=AKN.col, keep=bd.scrollTop; bd.textContent='';
-    if(!col){ t2.textContent=''; bd.append(akEl('<div class="ci"><p style="color:#9e9e9e;line-height:1.5">Importe ou crie uma coleção do Anki para ver as estatísticas.</p></div>')); return }
-    if(!reuse||!S.A)load(); const A=S.A, ST=S.ST, tg=S.tg, tm=S.tm, dk=S.did!=null?col.decks.get(S.did):null; t2.textContent=dk?dk.name:'Coleção inteira';
+    if(!col){ if(t2)t2.textContent=''; updateScope(null); const empty=document.createElement('div'); empty.className='akx-empty'; empty.textContent='Importe ou crie uma coleção do Anki para ver as estatísticas.'; bd.append(empty); return }
+    updateScope(col); if(!reuse||!S.A)load(); const A=S.A, ST=S.ST, tg=S.tg, tm=S.tm, dk=S.did!=null?col.decks.get(S.did):null, ids=anxIds(col,S.did); if(t2)t2.textContent=dk?dk.name:'Coleção inteira';
     const wrap=document.createElement('div'); wrap.className='sx ank'; wrap.style.cssText='padding:12px 12px 32px;max-width:760px;margin:0 auto'; const E=CH.E;
     const W=Math.max(230,Math.min(734,(bd.clientWidth||innerWidth)-24-26)), rk=S.rng, n=rk==='all'?Math.max(7,A.span):SX_R[rk].n, K=anxKeys(A,n), ix=new Map(K.map((k,i)=>[k,n-1-i]));
     const add=x=>{ if(typeof x==='string')wrap.insertAdjacentHTML('beforeend',x); else wrap.append(x) }, seg=(attr,list,cur,lab)=>{ const g=document.createElement('div'); g.className='stSeg'; g.setAttribute('role','tablist'); g.setAttribute('aria-label',lab); for(const [k,t] of list){ const b=document.createElement('button'); b.type='button'; b.setAttribute('role','tab'); b.setAttribute('aria-selected',k===cur); b.dataset[attr]=k; b.textContent=t; g.append(b) } return g };
@@ -8024,6 +8041,31 @@ function akStatsExtra(did){
     { const rows=[]; let any=false; for(let b=0;b<5;b++){ const t=anxSum(A.bn[b],0,n-1), f=anxSum(A.bf[b],0,n-1); if(t)any=true; rows.push({name:ANX_BAND[b],v:t>=5?100*(t-f)/t:0,vt:t>=5?Math.round(100*(t-f)/t)+'%':'—',sub:plural(t,'revisão','revisões')+(f?' · '+plural(f,'erro','erros'):'')+(t&&t<5?' (poucas para comparar)':'')}) }
       add(CH.card({title:'Retenção por intervalo',sub:'quanto você acerta, pelo tempo desde a última vez',html:any?CH.hbars(rows,'',100):'<div class="sxe">Sem revisões neste período.</div>',
         table:{head:['Intervalo antes da resposta','Acerto','Revisões'],rows:rows.map((r,b)=>[r.name,r.vt,String(anxSum(A.bn[b],0,n-1))])}})) }
+    /* ---- outras estatísticas principais do Anki ---- */
+    { const bins=[0,0,0,0,0,0], labels=['1–7 dias','8–21 dias','22–60 dias','61–180 dias','181–365 dias','Mais de 1 ano'], days=[];
+      for(const c of col.cards.values())if(anxIn(c,ids)&&(c.type===2||c.type===3)&&c.ivl>0&&c.queue!==-1&&c.queue>-2){ days.push(c.ivl); const b=c.ivl<=7?0:c.ivl<=21?1:c.ivl<=60?2:c.ivl<=180?3:c.ivl<=365?4:5; bins[b]++ }
+      days.sort((a,b)=>a-b); const med=days.length?(days.length%2?days[days.length>>1]:(days[(days.length>>1)-1]+days[days.length>>1])/2):0;
+      add(CH.card({title:'Intervalos atuais',sub:days.length?'Mediano: '+akIvlStr(med)+' · '+sxN(days.length)+' cartões de revisão':'Cartões com intervalo de revisão',chart:days.length?CH.bars({W,vals:bins,int:true,xl:i=>['1–7d','8–21d','22–60d','2–6m','6–12m','>1 ano'][i],label:'Cartões por intervalo atual'}):null,
+        pick:i=>labels[i]+' · '+plural(bins[i],'cartão','cartões'),table:{head:['Intervalo','Cartões'],rows:labels.map((t,i)=>[t,sxN(bins[i])])},html:days.length?undefined:'<div class="sxe">Ainda não há cartões em revisão.</div>'})) }
+    { const st=[], df=[];
+      for(const c of col.cards.values())if(anxIn(c,ids)&&c.type===2){ const m=SRSX.memOf(c); if(!m)continue; if(Number.isFinite(m.s)&&m.s>0)st.push(m.s); if(Number.isFinite(m.d))df.push(Math.max(0,Math.min(100,(m.d-1)/9*100))) }
+      const med=a=>{ if(!a.length)return 0; a.sort((x,y)=>x-y); const h=a.length>>1; return a.length%2?a[h]:(a[h-1]+a[h])/2 }, sb=[0,0,0,0,0,0], sl=['Menos de 1 sem.','1–4 sem.','1–3 meses','3–6 meses','6–12 meses','Mais de 1 ano'];
+      st.forEach(v=>sb[v<7?0:v<28?1:v<90?2:v<180?3:v<365?4:5]++);
+      add(CH.card({title:'Estabilidade do cartão',sub:st.length?'Mediana: '+akIvlStr(med(st))+' · '+sxN(st.length)+' cartões FSRS':'Estimativa FSRS do tempo até esquecer',chart:st.length?CH.bars({W,vals:sb,int:true,xl:i=>['<1 sem.','1–4 sem.','1–3 m','3–6 m','6–12 m','>1 ano'][i],label:'Cartões por estabilidade'}):null,
+        pick:i=>sl[i]+' · '+plural(sb[i],'cartão','cartões'),table:{head:['Estabilidade','Cartões'],rows:sl.map((t,i)=>[t,sxN(sb[i])])},html:st.length?undefined:'<div class="sxe">Sem dados de estabilidade FSRS nesta coleção.</div>'}));
+      const db=new Array(10).fill(0); df.forEach(v=>db[Math.min(9,Math.floor(v/10))]++); const dl=db.map((_,i)=>i*10+'–'+(i===9?'100':(i+1)*10)+'%');
+      add(CH.card({title:'Dificuldade do cartão',sub:df.length?'Mediana: '+CH.nf(med(df),1)+'% · '+sxN(df.length)+' cartões FSRS':'Dificuldade estimada pelo FSRS',chart:df.length?CH.bars({W,vals:db,int:true,xl:i=>i%2===0?String(i*10):'',label:'Cartões por dificuldade FSRS'}):null,
+        pick:i=>dl[i]+' · '+plural(db[i],'cartão','cartões'),table:{head:['Dificuldade','Cartões'],rows:dl.map((t,i)=>[t,sxN(db[i])])},html:df.length?undefined:'<div class="sxe">Sem dados de dificuldade FSRS nesta coleção.</div>'})) }
+    { const vals=new Array(31).fill(0); let late=0;
+      for(const c of col.cards.values()){ if(!anxIn(c,ids)||c.type===0||c.queue===-1)continue; const due=c.odid?c.odue:c.due, dd=due>1e9?Math.trunc((due-tm.nextDayAt)/86400):due-tm.today; if(dd<=0&&(c.queue===-2||c.queue===-3))continue; if(dd<0){late++;continue} if(dd<=30)vals[dd]++ }
+      const total=vals.reduce((a,b)=>a+b,0), chart=CH.bars({W,vals,int:true,xl:i=>i%5===0?String(i):'',label:'Revisões previstas para os próximos 30 dias'});
+      add(CH.card({title:'Previsão de revisões',sub:sxN(total)+' previstas nos próximos 30 dias'+(late?' · '+sxN(late)+' atrasadas':''),chart,
+        pick:i=>'<b>'+(i===0?'Hoje':i===1?'Amanhã':'Daqui a '+i+' dias')+'</b> · '+plural(vals[i],'revisão','revisões'),table:{head:['Quando','Revisões'],rows:vals.map((v,i)=>[i===0?'Hoje':i===1?'Amanhã':'Daqui a '+i+' dias',sxN(v)])}})) }
+    { const ncal=Math.min(370,A.N), keys=anxKeys(A,ncal), last=keys[keys.length-1], map=new Map(); keys.forEach((k,i)=>map.set(k,A.n[ncal-1-i]));
+      const first=new Date(keys[0]+'T12:00:00'); first.setDate(first.getDate()-first.getDay()); const weeks=Math.ceil((keys.length+(new Date(keys[0]+'T12:00:00').getDay()))/7), cols=[];
+      for(let w=0;w<weeks;w++){ const col=[]; for(let d=0;d<7;d++){ const dt=new Date(first); dt.setDate(first.getDate()+w*7+d); const k=stDayK(dt); col.push(k<=last&&map.has(k)?k:null) } cols.push(col) }
+      const counts=[...map.values()].filter(v=>v>0).sort((a,b)=>a-b), q=p=>counts.length?counts[Math.min(counts.length-1,Math.floor(p*counts.length))]:0, q1=q(.25),q2=q(.5),q3=q(.75), lv=k=>{ const v=map.get(k)||0; return !v?0:v<=q1?1:v<=q2?2:v<=q3?3:4 }, active=counts.length, chart=CH.heat({W,cols,today:last,lv,label:'Calendário de revisões do Anki no último ano'});
+      add(CH.card({title:'Calendário de revisões',sub:sxN(active)+' dias com revisões no último ano',chart,pick:i=>{ const k=chart.geo.keys[i]; return '<b>'+E(sxDL(k))+'</b> · '+plural(map.get(k)||0,'revisão','revisões') }})) }
     /* ---- atividade ---- */
     { const M={n:{h:'Revisões',f:i=>A.n[i]},ms:{h:'Tempo de estudo',f:i=>A.ms[i]/1000},nw:{h:'Cartões novos aprendidos',f:i=>A.nw[i]}}, mm=M[S.m];
       const arr=new Float64Array(A.N); for(let i=0;i<A.N;i++)arr[i]=mm.f(i); const vals=B.list.map(b=>sumB(arr,b)), mx=Math.max(0,...vals), U=S.m==='ms'?sxTU(mx):null, fmt=v=>S.m==='ms'?sxHM(v):sxN(v), tot=vals.reduce((a,b)=>a+b,0);
@@ -8059,7 +8101,9 @@ function akStatsExtra(did){
     wrap.querySelectorAll('.stSeg button[data-r]').forEach(b=>b.onclick=()=>{ S.rng=b.dataset.r; lsSet('mf-akx-r',S.rng); render(true) });
     wrap.querySelectorAll('.stSeg button[data-m]').forEach(b=>b.onclick=()=>{ S.m=b.dataset.m; lsSet('mf-akx-m',S.m); render(true) });
     bd.scrollTop=keep };
-  const onR=()=>{ if(scr.isConnected&&akTop()===scr)render(true) }; addEventListener('resize',onR); scr._close=()=>removeEventListener('resize',onR);
+  const onR=()=>{ if(scr.isConnected&&(inline||akTop()===scr))render(true) }; addEventListener('resize',onR);
+  const onLoad=what=>{ if(inline&&(what==='load'||what==='counts'||what==='sync')&&scr.isConnected)render() }; if(inline)AKN.listeners.add(onLoad);
+  scr._close=()=>{ removeEventListener('resize',onR); if(inline)AKN.listeners.delete(onLoad) }; scr._refresh=()=>render();
   scr._show=()=>render(); render(); return scr }
 
 /* ==================== telas do próprio Anki (estatísticas e opções do baralho) ==================== */
