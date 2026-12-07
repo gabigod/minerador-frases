@@ -6514,7 +6514,6 @@ const sxDelta=(a,b,fmt)=>{ if(!(b>0))return {}; const p=Math.round(100*(a-b)/b);
 function stRender(){
   const box=$('#stBox'); if(!box)return; const pn=$('#p6');
   if(!box.clientWidth){ if(pane===6&&SX.tries++<12)setTimeout(stRender,60); return } SX.tries=0;
-  const oldAnki=box._akxInline; if(oldAnki&&oldAnki._close)oldAnki._close(); box._akxInline=null;
   const ctx=SX.demo?stDemoCtx():stCtx(), W=Math.max(230,Math.min(716,box.clientWidth-28-26)), E=CH.E, rk=SX.rng, R=stCalc(ctx,rk), T=ctx.days[ctx.today]||{}, S=stStreaks(ctx);
   const keep=pn?pn.scrollTop:0, root=document.createElement('div'); root.className='sx'; const add=x=>{ if(typeof x==='string')root.insertAdjacentHTML('beforeend',x); else root.append(x) };
   const real=!ctx.demo&&Object.keys(ctx.days).filter(k=>stAct(ctx,k)).length;
@@ -6582,8 +6581,7 @@ function stRender(){
   { const rows=ctx.top.map(x=>({name:x.w,lang:'ko',inl:1,v:x.n,vt:x.n+'×',sub:(x.g?x.g:'')+(x.k?(x.g?' · ':'')+'já conhecida':'')}));
     add(CH.card({title:'Palavras que você mais consulta',sub:'de sempre',html:CH.hbars(rows,'Toque nas palavras da legenda e as mais consultadas aparecem aqui.'),table:{head:['Palavra','Consultas'],rows:ctx.top.map(x=>[x.w+(x.g?' — '+x.g:''),String(x.n)])}})) }
   add('<div class="note">Tempo, falas, consultas, horários e vídeos contam a partir da versão 2.1 e somam todos os aparelhos sincronizados.</div>');
-  const ankiStats=akStatsExtra(undefined,true); add(ankiStats);
-  box.textContent=''; box.append(root); box._akxInline=ankiStats;
+  box.textContent=''; box.append(root);
   box.querySelectorAll('.stSeg button[data-r]').forEach(b=>b.onclick=()=>{ SX.rng=b.dataset.r; lsSet('mf-str',SX.rng); stRender() });
   box.querySelectorAll('.stSeg button[data-m]').forEach(b=>b.onclick=()=>{ SX.m=b.dataset.m; lsSet('mf-stm2',SX.m); stRender() });
   box.querySelectorAll('.stSeg button[data-v]').forEach(b=>b.onclick=()=>{ SX.vm=b.dataset.v; lsSet('mf-stv',SX.vm); stRender() });
@@ -7963,7 +7961,7 @@ function anxTarget(col,ids){ if(!col.conf||!col.conf.fsrs)return null; const cnt
 function akStatsExtra(did,inline){
   inline=!!inline;
   const scr=document.createElement('section'); scr.setAttribute('aria-label',inline?'Estatísticas do Anki':'Mais estatísticas'); if(inline)scr.className='akx-inline';
-  const savedDid=inline?lsGet('mf-akx-inline-did',AKN.did):did;
+  const savedDid=inline?(did!=null?did:lsGet('mf-akx-inline-did',AKN.did)):did;
   const S={did:savedDid==='all'?null:savedDid==null?null:+savedDid,rng:lsGet('mf-akx-r','30'),m:lsGet('mf-akx-m','n'),A:null,ST:null,tg:null,tm:null};
   if(!SX_R[S.rng])S.rng='30'; if(!{n:1,ms:1,nw:1}[S.m])S.m='n';
   const ti=document.createElement('span'), t1=document.createElement('span'), t2=document.createElement('small'); t1.textContent='Mais estatísticas'; ti.append(t1,t2);
@@ -8117,7 +8115,12 @@ function akWeb(kind,did){
   if(!isNative()&&!/^https?:/.test(location.protocol)){ const bd=document.createElement('div'); bd.className='bd'; bd.innerHTML='<div class="empty"><p>Esta tela só abre no aplicativo.</p></div>'; scr.append(bd); return scr }
   const fr=document.createElement('iframe'); fr.className='web'; fr.title=title;
   const route=kind==='deck-options'?'deck-options/'+did:kind;
-  AKW.did=did; fr.src='akweb.html?r='+encodeURIComponent(route)+'&t='+Date.now(); scr.append(fr);
+  AKW.did=did; fr.src='akweb.html?r='+encodeURIComponent(route)+'&t='+Date.now();
+  if(kind==='graphs'){
+    const bd=document.createElement('div'); bd.className='bd';
+    fr.style.cssText='display:block;flex:none;width:100%;height:min(68vh,660px);min-height:340px;border:0;background:#000';
+    bd.append(fr,akStatsExtra(did,true)); scr.append(bd);
+  } else scr.append(fr);
   scr._frame=fr;
   scr._back=()=>{ if(kind==='deck-options'&&!scr._closing){ try{ const w=fr.contentWindow; if(w&&w.anki&&w.anki.deckOptionsPendingChanges){ scr._closing=true; w.anki.deckOptionsPendingChanges(); setTimeout(()=>{ scr._closing=false },1500); return true } }catch(e){} } return false };
   // botão voltar da barra também pergunta se há mudanças
