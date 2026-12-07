@@ -895,7 +895,7 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
           <div class="note" id="bakRes">O arquivo leva as palavras conhecidas, os cartões salvos, as traduções e explicações da IA, as estatísticas de estudo, onde você parou em cada vídeo e os ajustes. As chaves da IA e o token do GitHub não vão junto, por segurança. Os cartões do Anki têm a própria exportação: menu Anki → Exportar para o Anki.</div>
           <h3>Backup automático no Google Drive</h3>
           <div class="row"><button class="btn" id="driveFolder">Escolher pasta no Drive</button><label class="note" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="driveAuto"> ao entrar no app</label></div>
-          <div class="note" id="driveStatus">Escolha uma pasta do Google Drive uma vez. O app salva nela uma cópia dos dados e, se houver coleção, do Anki.</div>
+          <div class="note" id="driveStatus">O seletor abrirá no Google Drive. Se aparecer o armazenamento do celular, abra o menu lateral e escolha Google Drive. Selecione uma pasta para guardar os dados e a coleção do Anki.</div>
           <div class="row"><button class="btn" id="bCopy">Copiar todas as palavras</button><button class="btn" id="bWipe">Apagar banco</button></div>
           <div class="note" id="dbNote"></div>
           <h3>Sincronizar entre aparelhos</h3>
@@ -5426,7 +5426,7 @@ async function driveRefreshUI(){
   const b=$('#driveFolder'), c=$('#driveAuto'), s=$('#driveStatus'); if(!b||!c||!s)return;
   c.checked=!!lsGet('mf-drive-auto',false); const p=drivePlugin();
   if(!p){ b.disabled=true; c.disabled=true; s.textContent='O backup para o Drive está disponível no APK Android.'; return }
-  try{ const r=await p.status(); b.disabled=false; c.disabled=!r.configured; s.textContent=r.configured?'Pasta vinculada. O backup será atualizado ao entrar no app quando esta opção estiver ligada. São guardadas as 14 cópias mais recentes de cada tipo.':'Escolha uma pasta no Google Drive uma vez. O app salva nela os dados gerais e a coleção do Anki.' }
+  try{ const r=await p.status(); b.disabled=false; c.disabled=!r.configured; s.textContent=r.configured?'Pasta do Google Drive vinculada. O backup será atualizado ao entrar no app quando esta opção estiver ligada. São guardadas as 14 cópias mais recentes de cada tipo.':'Escolha uma pasta no Google Drive. Se o seletor abrir no celular, use o menu lateral para mudar para Google Drive.' }
   catch(e){s.textContent='Não consegui verificar a pasta do Drive: '+String(e&&e.message||e).slice(0,100)}
 }
 async function driveAutoBackup(force){

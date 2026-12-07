@@ -28,6 +28,7 @@ import java.util.concurrent.Executors;
 /** Saves rolling app/Anki backups into a user-picked Android document folder (including Drive). */
 @CapacitorPlugin(name = "DriveBackup")
 public class DriveBackupPlugin extends Plugin {
+    private static final String DRIVE_AUTHORITY = "com.google.android.apps.docs.storage";
     private static final String PREFS = "mf_drive_backup";
     private static final String TREE = "tree_uri";
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -42,8 +43,14 @@ public class DriveBackupPlugin extends Plugin {
     @PluginMethod
     public void status(PluginCall call) {
         String uri = prefs().getString(TREE, null);
+        boolean configured = false;
+        if (uri != null && !uri.isEmpty()) {
+            try { configured = DRIVE_AUTHORITY.equals(Uri.parse(uri).getAuthority()); }
+            catch (Exception ignored) { }
+            if (!configured) prefs().edit().remove(TREE).apply();
+        }
         JSObject result = new JSObject();
-        result.put("configured", uri != null && !uri.isEmpty());
+        result.put("configured", configured);
         call.resolve(result);
     }
 
@@ -54,6 +61,10 @@ public class DriveBackupPlugin extends Plugin {
                 | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                 | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            Uri driveRoot = DocumentsContract.buildTreeDocumentUri(DRIVE_AUTHORITY, "root");
+            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, driveRoot);
+        }
         startActivityForResult(call, intent, "folderPicked");
     }
 
@@ -70,6 +81,10 @@ public class DriveBackupPlugin extends Plugin {
         }
         Intent data = result.getData();
         Uri uri = data.getData();
+        if (!DRIVE_AUTHORITY.equals(uri.getAuthority())) {
+            call.reject("Essa pasta é do armazenamento do celular, não do Google Drive. No seletor, abra o menu lateral e escolha Google Drive; depois selecione a pasta de destino.");
+            return;
+        }
         int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         try {
             getContext().getContentResolver().takePersistableUriPermission(uri, flags);
