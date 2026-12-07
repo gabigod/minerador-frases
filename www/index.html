@@ -430,7 +430,7 @@ body{font-size:14px;letter-spacing:-.003em}
 .w.u .t{border-bottom:0;background:linear-gradient(#f0556a,#f0556a) left bottom/100% 2.5px no-repeat;border-radius:1px}
 .w.ay .t{border-bottom:0;background:linear-gradient(#f2c230,#f2c230) left bottom/100% 2.5px no-repeat}
 .w.ao .t{border-bottom:0;background:linear-gradient(#ff8a3d,#ff8a3d) left bottom/100% 2.5px no-repeat}
-.w.aik .t{border-bottom:0;background:linear-gradient(#38bdf8,#38bdf8) left bottom/100% 2.5px no-repeat}
+.w.aik .t{border-bottom:0;background:linear-gradient(#22c55e,#22c55e) left bottom/100% 2.5px no-repeat}
 #sub{font-weight:600;text-shadow:0 1px 2px #000,0 0 10px rgba(0,0,0,.85),0 0 2px #000}
 #sub .w .g{color:#e7e1ff;font-weight:500}
 #cues .w .g{color:var(--accent);opacity:.9}
@@ -2789,6 +2789,8 @@ function akIds(k){ const a=AK.ids[k]||[], b=AK.ids[akNorm(k)]||[]; return [...ne
 const akHas=k=>!!(AK.st[k]||AK.st[akNorm(k)]);
 function akSt(k){ const f=AK.forgot[k]||AK.forgot[akNorm(k)]; if(f&&Date.now()-f<7*864e5)return 'o'; return AK.st[k]||AK.st[akNorm(k)]||'' }
 const AIK=lsGet('mf-aiknown',{}), AIKD=lsGet('mf-aikchecked',{});
+const AIK_CHECK_REV='v2';
+function aikCheckKey(surface,line,candidates){ return AIK_CHECK_REV+'|'+surface+'|'+line+'|'+(candidates||[]).join(',') }
 function aikBaseKnown(k){ return known.has(k)||akSt(k)==='m' }
 function aikKnown(k){ const st=akSt(k), lemma=AIK[k]; return st!=='y'&&st!=='o'&&typeof lemma==='string'&&aikBaseKnown(lemma) }
 function aikSave(){
@@ -2818,7 +2820,15 @@ function aikCandidates(surface){
     }
     layer=next;
   }
-  return [...found].sort((a,b)=>b.length-a.length).slice(0,6);
+  // Também testa cortes curtos em qualquer posição. Isso recupera contrações coloquiais,
+  // terminações não listadas e pequenas diferenças de legenda; a IA decide pelo contexto.
+  const chars=[...surface.normalize('NFC')];
+  if(chars.length>=3&&chars.length<=24){
+    const addCut=(i,j)=>{ const base=chars.filter((_,n)=>n!==i&&n!==j).join(''); if(base.length>=2&&!seen.has(base)){seen.add(base);if(aikBaseKnown(base))found.add(base)} };
+    for(let i=0;i<chars.length;i++)addCut(i,-1);
+    for(let i=0;i<chars.length;i++)for(let j=i+1;j<chars.length;j++)addCut(i,j);
+  }
+  return [...found].sort((a,b)=>b.length-a.length).slice(0,10);
 }
 function nameOf(w){ if(NAMES.has(w))return w; for(const p of NPARTS){ if(w.length>p.length+1&&w.endsWith(p)&&NAMES.has(w.slice(0,-p.length)))return w.slice(0,-p.length) } return null }
 function addName(base){ if(!base||NAMES.has(base))return false; NAMES.add(base); lsSet('mf-names',[...NAMES]); known.add(base); saveKnown(); cache.clear(); return true }
@@ -2909,23 +2919,23 @@ function addGloss(el,m,a,line){
 let GLA={}, GLC={}, glaCues=null, glaBusy=false, glaWait=0, glaT=0; const glaDone=new Set();
 function glaSave(){ syncDirty(); if(!store.ok)return; clearTimeout(glaT); glaT=setTimeout(()=>{ const ks=Object.keys(GLA); if(ks.length>60000)ks.slice(0,ks.length-60000).forEach(k=>delete GLA[k]); tx('kv','readwrite',s=>s.put(GLA,'gla')).catch(()=>{}); const kc=Object.keys(GLC); if(kc.length>150000)kc.slice(0,kc.length-150000).forEach(k=>delete GLC[k]); tx('kv','readwrite',s=>s.put(GLC,'glc')).catch(()=>{}) },1500) }
 function glaMissing(i){ return glaMissingLine(cues[i].t) }
-function glaMissingLine(line){ const out=[]; for(const m of line.match(/[가-힣]+/g)||[]){ const a=analyze(m), k=keyOf(m), ck=m+'|'+line; if(!isUnk(k))continue; const candidates=AIKD[ck]?[]:aikCandidates(m); if(GLC[ck]&&(!candidates.length||AIKD[ck]))continue; const g=a&&G[a.lemma]; if(!g&&GLA[m]&&(!candidates.length||AIKD[ck]))continue;
-  out.push({m,line,known:candidates,opts:g?[...new Set(g.map(x=>x[1].split(/[;,]/)[0].trim()).filter(Boolean))].slice(0,6):null}) } return out }
+function glaMissingLine(line){ const out=[]; for(const m of line.match(/[가-힣]+/g)||[]){ const a=analyze(m), k=keyOf(m), ck=m+'|'+line; if(!isUnk(k))continue; const candidates=aikCandidates(m), checkKey=aikCheckKey(m,line,candidates); if(AIKD[checkKey])candidates.length=0; if(GLC[ck]&&(!candidates.length||AIKD[checkKey]))continue; const g=a&&G[a.lemma]; if(!g&&GLA[m]&&(!candidates.length||AIKD[checkKey]))continue;
+  out.push({m,line,known:candidates,checkKey,opts:g?[...new Set(g.map(x=>x[1].split(/[;,]/)[0].trim()).filter(Boolean))].slice(0,6):null}) } return out }
 async function glossItems(items,role,label){
     const c=aiCfg(), gem=/googleapis/.test(c.url);
     const usr=items.map((it,n)=>(n+1)+'. '+it.m+'  (line: '+it.line+')'+(it.known&&it.known.length?'  (known word candidates: '+it.known.join(' / ')+')':'')+(it.opts&&it.opts.length>1?'  (dictionary options: '+it.opts.join(' / ')+')':'')).join('\n');
-    const body={messages:[{role:'system',content:'You gloss Korean words for a learner. For each numbered word, give a very short English meaning (1-3 words) that fits how it is used in its line. If dictionary options are listed, prefer the option that fits the line. If the word is clearly a person\'s name (given name, full name or nickname) in its line, answer exactly NAME:<the name without particles or titles>, e.g. NAME:민수. Otherwise, when known word candidates are listed, if the word is clearly an inflected/conjugated form of exactly one of those same Korean words (same lemma, not merely a related word), answer exactly KNOWN:<candidate copied exactly>. Do not guess or choose a candidate just because it is related. If neither applies, give its short English meaning. Reply ONLY with a JSON object mapping each item number to its result, like {"1":"...","2":"..."}.'},{role:'user',content:usr}],temperature:0.1,max_tokens:gem?2500:900,stream:false};
+    const body={messages:[{role:'system',content:'You gloss Korean words for a learner. For each numbered word, give a very short English meaning (1-3 words) that fits how it is used in its line. If dictionary options are listed, prefer the option that fits the line. If the word is clearly a person\'s name (given name, full name or nickname) in its line, answer exactly NAME:<the name without particles or titles>, e.g. NAME:민수. When known word candidates are listed, compare the actual use in the full line with those candidates. The surface may be a conjugation, a particle ending, a colloquial contraction, or differ by one or two Korean syllable blocks. If context clearly shows it is the same underlying word as exactly one candidate, answer exactly KNOWN:<candidate copied exactly>. Similar spelling or a related meaning alone is not enough; if uncertain, do not mark it known and give its short English meaning instead. Reply ONLY with a JSON object mapping each item number to its result, like {"1":"...","2":"..."}.'},{role:'user',content:usr}],temperature:0.1,max_tokens:gem?2500:900,stream:false};
     if(gem)body.reasoning_effort='low';
     if(label)body._label=label; const d=await aiChat(body,c,role||'rapido'); const ch=d&&d.choices&&d.choices[0];
     let t=String((ch&&(ch.message?ch.message.content:ch.text))||'').replace(/<think>[\s\S]*?<\/think>/g,'');
     const o=JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1));
     let newNames=0, newForms=0, checkedForms=0;
-    items.forEach((it,n)=>{ let v=o[String(n+1)]; if(v==null)v=o[it.m]; if(typeof v!=='string'||!v.trim())return; v=v.trim(); const ck=it.m+'|'+it.line;
+    items.forEach((it,n)=>{ let v=o[String(n+1)]; if(v==null)v=o[it.m]; if(typeof v!=='string'||!v.trim())return; v=v.trim(); const ck=it.m+'|'+it.line, checkKey=it.checkKey||aikCheckKey(it.m,it.line,it.known);
       const nm=v.match(/^NAME\s*:\s*([가-힣]+)/i);
-      if(nm){ if(it.known&&it.known.length){AIKD[ck]=true;checkedForms++} if(prefs.autoNames!==false){ let b=nm[1]; if(!it.m.startsWith(b))b=it.m; if(addName(b))newNames++ } GLC[ck]='(name)'; return }
+      if(nm){ if(it.known&&it.known.length){AIKD[checkKey]=true;checkedForms++} if(prefs.autoNames!==false){ let b=nm[1]; if(!it.m.startsWith(b))b=it.m; if(addName(b))newNames++ } GLC[ck]='(name)'; return }
       const km=v.match(/^KNOWN\s*:\s*([가-힣]+)/i);
-      if(km){ const lemma=km[1]; if(it.known&&it.known.includes(lemma)&&aikBaseKnown(lemma)){ if(AIK[it.m]!==lemma)newForms++; AIK[it.m]=lemma; AIKD[ck]=true; checkedForms++; delete GLC[ck] } return }
-      if(it.known&&it.known.length){AIKD[ck]=true;checkedForms++}
+      if(km){ const lemma=km[1]; if(it.known&&it.known.includes(lemma)&&aikBaseKnown(lemma)){ if(AIK[it.m]!==lemma)newForms++; AIK[it.m]=lemma; AIKD[checkKey]=true; checkedForms++; delete GLC[ck] } return }
+      if(it.known&&it.known.length){AIKD[checkKey]=true;checkedForms++}
       v=v.slice(0,32); GLC[ck]=v; if(!it.opts)GLA[it.m]=v });
     if(checkedForms||newForms)aikSave();
     if(newForms){ refreshWords(); rerenderSub(); toast(newForms+(newForms===1?' forma conhecida reconhecida pela IA':' formas conhecidas reconhecidas pela IA')) }
