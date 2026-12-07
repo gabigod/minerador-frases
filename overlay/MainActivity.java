@@ -17,6 +17,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(VlcPlugin.class);
         registerPlugin(OrientPlugin.class);
         registerPlugin(FilesPlugin.class);
+        registerPlugin(DriveBackupPlugin.class);
         super.onCreate(savedInstanceState);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             WindowManager.LayoutParams lp = getWindow().getAttributes();

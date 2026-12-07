@@ -893,6 +893,9 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
           <div class="row"><button class="btn pri" id="bBackup">Exportar tudo (trocar de aparelho)</button><button class="btn" id="bRestore">Importar cópia</button></div>
           <input type="file" id="bakIn" accept=".json,application/json" hidden>
           <div class="note" id="bakRes">O arquivo leva as palavras conhecidas, os cartões salvos, as traduções e explicações da IA, as estatísticas de estudo, onde você parou em cada vídeo e os ajustes. As chaves da IA e o token do GitHub não vão junto, por segurança. Os cartões do Anki têm a própria exportação: menu Anki → Exportar para o Anki.</div>
+          <h3>Backup automático no Google Drive</h3>
+          <div class="row"><button class="btn" id="driveFolder">Escolher pasta no Drive</button><label class="note" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="driveAuto"> ao entrar no app</label></div>
+          <div class="note" id="driveStatus">Escolha uma pasta do Google Drive uma vez. O app salva nela uma cópia dos dados e, se houver coleção, do Anki.</div>
           <div class="row"><button class="btn" id="bCopy">Copiar todas as palavras</button><button class="btn" id="bWipe">Apagar banco</button></div>
           <div class="note" id="dbNote"></div>
           <h3>Sincronizar entre aparelhos</h3>
@@ -5395,14 +5398,72 @@ $('#txtIn').onchange=async e=>{ const fs=[...e.target.files]; e.target.value='';
   t=t.replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ');
   if(!/[가-힣]/.test(t)){ $('#addRes').textContent='Não achei palavras em coreano nesse arquivo.'; return }
   showAdd(addFromText(t)); toast('Palavras do arquivo adicionadas') };
-async function doBackup(){
+function makeBackupBlob(){
   const pr=Object.assign({},prefs); delete pr.olKey; delete pr.gKeys; delete pr.syTok;
   const data={app:'minerador-frases',ver:1,names:[...NAMES],at:new Date().toISOString(),known:[...known],aik:AIK,aikd:AIKD,cards,gla:GLA,glc:GLC,ai:{cache:AI.cache,saved:AI.saved},pos:lsGet('mf-pos',{}),seen:lsGet('mf-seen',{}),off:lsGet('mf-off',{}),deck:lsGet('mf-deck',''),prefs:pr,stat:stSnapOut()};
-  const blob=new Blob([JSON.stringify(data)],{type:'application/json'}); const d=new Date();
+  return new Blob([JSON.stringify(data)],{type:'application/json'});
+}
+async function doBackup(){
+  const blob=makeBackupBlob(), d=new Date();
   const name='minerador-copia-'+d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')+'.json';
   await deliver(blob,name,'Salvar a cópia do Minerador');
   return 'Cópia criada: '+known.size.toLocaleString('pt-BR')+' palavras, '+cards.length+' cartões, '+Object.keys(GLC).length.toLocaleString('pt-BR')+' traduções da IA. Guarde o arquivo (Drive, WhatsApp, pasta Downloads) e no outro aparelho use "Importar cópia".';
 }
+const DRIVE={busy:false,last:0};
+function drivePlugin(){ try{ if(!isNative())return null; return DRIVE.p||(DRIVE.p=window.Capacitor.registerPlugin('DriveBackup')) }catch(e){ return null } }
+function driveStamp(){ const d=new Date(); return d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')+'-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0')+String(d.getSeconds()).padStart(2,'0')+'-'+String(d.getMilliseconds()).padStart(3,'0') }
+function bytesB64(bytes){ let s=''; for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,Math.min(i+32768,bytes.length))); return btoa(s) }
+async function driveWriteBlob(blob,name,mime,onStep){
+  const p=drivePlugin(); if(!p)throw new Error('Backup do Drive só funciona no aplicativo Android');
+  await p.beginFile({name,mime});
+  try{
+    const size=192*1024, total=Math.max(1,Math.ceil(blob.size/size));
+    for(let i=0;i<total;i++){ const bytes=new Uint8Array(await blob.slice(i*size,Math.min(blob.size,(i+1)*size)).arrayBuffer()); await p.writeChunk({data:bytesB64(bytes)}); if(onStep)onStep(i+1,total) }
+    await p.finishFile();
+  }catch(e){ try{await p.abortFile()}catch(_){} throw e }
+}
+async function driveRefreshUI(){
+  const b=$('#driveFolder'), c=$('#driveAuto'), s=$('#driveStatus'); if(!b||!c||!s)return;
+  c.checked=!!lsGet('mf-drive-auto',false); const p=drivePlugin();
+  if(!p){ b.disabled=true; c.disabled=true; s.textContent='O backup para o Drive está disponível no APK Android.'; return }
+  try{ const r=await p.status(); b.disabled=false; c.disabled=!r.configured; s.textContent=r.configured?'Pasta vinculada. O backup será atualizado ao entrar no app quando esta opção estiver ligada. São guardadas as 14 cópias mais recentes de cada tipo.':'Escolha uma pasta no Google Drive uma vez. O app salva nela os dados gerais e a coleção do Anki.' }
+  catch(e){s.textContent='Não consegui verificar a pasta do Drive: '+String(e&&e.message||e).slice(0,100)}
+}
+async function driveAutoBackup(force){
+  if(DRIVE.busy||!isNative()||!lsGet('mf-drive-auto',false)||V2.hold)return;
+  const last=+lsGet('mf-drive-last',0); if(!force&&Date.now()-last<10*60*1000)return; if(Date.now()-last<2*60*1000)return;
+  const p=drivePlugin(), status=$('#driveStatus'); if(!p)return;
+  DRIVE.busy=true; const stamp=driveStamp();
+  try{
+    const st=await p.status(); if(!st.configured){ if(status)status.textContent='Escolha primeiro uma pasta do Google Drive.'; return }
+    if(status)status.textContent='Preparando a cópia dos dados…';
+    const data=makeBackupBlob();
+    await driveWriteBlob(data,'Minerador-copia-'+stamp+'.json','application/json',(i,n)=>{if(status)status.textContent='Enviando dados ao Drive… '+Math.round(i*100/n)+'%' });
+    await anLoad();
+    if(AKN.col){
+      if(status)status.textContent='Preparando a coleção do Anki…';
+      const pkg=await anExport({media:true,onStep:(t,f)=>{if(status)status.textContent=t+(f!=null?' '+Math.round(f*100)+'%':'')} });
+      await driveWriteBlob(pkg.blob,'Minerador-Anki-'+stamp+'.colpkg','application/octet-stream',(i,n)=>{if(status)status.textContent='Enviando coleção ao Drive… '+Math.round(i*100/n)+'%' });
+    }
+    lsSet('mf-drive-last',Date.now());
+    if(status)status.textContent='Backup automático salvo no Google Drive às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+'. '+(AKN.col?'Dados e coleção do Anki incluídos.':'Dados do app incluídos.');
+  }catch(e){ if(status)status.textContent='Backup no Drive não concluído: '+String(e&&e.message||e).slice(0,130) }
+  finally{ DRIVE.busy=false }
+}
+$('#driveFolder').onclick=async()=>{
+  const p=drivePlugin(); if(!p){ if($('#driveStatus'))$('#driveStatus').textContent='Escolher uma pasta do Drive só está disponível no APK Android.'; return }
+  const b=$('#driveFolder'); b.disabled=true;
+  try{ const r=await p.chooseFolder(); if(r.cancelled)return; lsSet('mf-drive-auto',true); $('#driveAuto').checked=true; await driveRefreshUI(); setTimeout(()=>driveAutoBackup(true),300) }
+  catch(e){ $('#driveStatus').textContent='Não consegui vincular a pasta: '+String(e&&e.message||e).slice(0,120) }
+  finally{ b.disabled=false }
+};
+$('#driveAuto').onchange=async e=>{
+  if(!e.target.checked){ lsSet('mf-drive-auto',false); return }
+  const p=drivePlugin(); if(!p){ e.target.checked=false; return }
+  try{ const r=await p.status(); if(!r.configured){ e.target.checked=false; lsSet('mf-drive-auto',false); $('#driveStatus').textContent='Escolha primeiro uma pasta do Google Drive.'; return } lsSet('mf-drive-auto',true); driveAutoBackup(true) }
+  catch(er){e.target.checked=false;lsSet('mf-drive-auto',false);$('#driveStatus').textContent='Não consegui ativar: '+String(er&&er.message||er).slice(0,100)}
+};
+setTimeout(driveRefreshUI,0);
 $('#bBackup').onclick=async()=>{
   try{ $('#bakRes').textContent=await doBackup() }
   catch(e){ $('#bakRes').textContent='Não consegui criar a cópia: '+String(e&&e.message||e).slice(0,80) }
@@ -8518,7 +8579,7 @@ async function v2Gate(){
 }
 async function init(){
   if(isNative())$('#file').removeAttribute('accept');
-  try{ if(isNative()){ const AP=window.Capacitor.registerPlugin('App'); AP.addListener('backButton',()=>{ if(!$('#busy').hidden)return; if($('#nav').classList.contains('open')){navClose();return} if($('#akov')&&$('#akov').children.length&&($('#akov').querySelector('.dlgW,.pm'))){akCloseMenus();return} if(!$('#rv').hidden){rvClose();return} if(AKU.open){akBackPress();return} if(!$('#setbox').hidden){$('#setbox').hidden=true;return} if(!$('#vstats')||$('#vstats').hidden){} else {$('#vstats').hidden=true;return} const H=prefs.home!==false; if(pane!==0&&!(H&&pane===7)){setPane(H?7:0);return} if(document.body.classList.contains('fs')){document.body.classList.remove('fs');return} if(!$('#sheet').hidden){closeSheet();return} if(H&&pane===0){setPane(7);return} AP.minimizeApp() }) } }catch(e){}
+  try{ if(isNative()){ const AP=window.Capacitor.registerPlugin('App'); AP.addListener('backButton',()=>{ if(!$('#busy').hidden)return; if($('#nav').classList.contains('open')){navClose();return} if($('#akov')&&$('#akov').children.length&&($('#akov').querySelector('.dlgW,.pm'))){akCloseMenus();return} if(!$('#rv').hidden){rvClose();return} if(AKU.open){akBackPress();return} if(!$('#setbox').hidden){$('#setbox').hidden=true;return} if(!$('#vstats')||$('#vstats').hidden){} else {$('#vstats').hidden=true;return} const H=prefs.home!==false; if(pane!==0&&!(H&&pane===7)){setPane(H?7:0);return} if(document.body.classList.contains('fs')){document.body.classList.remove('fs');return} if(!$('#sheet').hidden){closeSheet();return} if(H&&pane===0){setPane(7);return} AP.minimizeApp() }); AP.addListener('appStateChange',s=>{ if(s&&s.isActive)setTimeout(()=>driveAutoBackup(true),2500) }) } }catch(e){}
   Object.assign(prefs,lsGet('mf-prefs',{})); try{ orientUi(); if((prefs.orient||'auto')!=='auto')orientApply(prefs.orient,true) }catch(e){} try{ cutRead() }catch(e){} try{ $('#cutSel').value=prefs.cutMode==='simple'?'simple':'smart' }catch(e){} try{ $('#dictIcSel').value=prefs.dictIc===false?'0':'1'; if(prefs.home!==false){ setPane(7); [1500,4000,8000].forEach(t=>setTimeout(()=>{ if(pane===7)try{ homeRender() }catch(e){} },t)) } }catch(e){} try{ $('#asrNm').value=prefs.asrNames||'' }catch(e){} if(!Array.isArray(prefs.gKeys)){ prefs.gKeys=[...new Set([prefs.olKey,OLDEF.key].filter(Boolean))]; lsSet('mf-prefs',prefs) } { const dk=lsGet('mf-deck','Default'); $('#deckName').value=(!dk||dk==='Minerador de Frases')?'Default':dk } $('#aiUrl').value=prefs.aiUrl||''; $('#aiModel').value=prefs.aiModel||''; $('#aiAuto').checked=!!prefs.aiAuto; $('#aiEn').checked=!!prefs.aiEn; syncAiMode(); fillPrompts();
   applyPrefs(); verInit(); if(window.__initSW)window.__initSW();
   const [d]=await Promise.all([loadDict(),idb()]);
@@ -8543,6 +8604,7 @@ async function init(){
   renderCards(); updateStats(); setCur(2,false);
   $('#load').remove(); requestAnimationFrame(tick);
   if(V2.hold)v2Gate();
+  setTimeout(()=>driveAutoBackup(false),8000);
   window.__q={qWait,qState,qLim,qPick,roleCands,resolveModel,aiKeys,hgSim,ttsSplit}; window.__v2={V2,v2HasData,v2Wipe,v2Gate,V2KEEP}; window.__ak={AKN,RV,anCounts,anExport,anMergeFile,anCreateEmpty,anWipeCollection,anLapseNotes,anUndo,anImportFile,anAnswer,anNext,anWords,anAddNote,anMinModel,deliver:(...a)=>deliver(...a),anxCompute,anxState,anxKeys,anxPeriod,anxStreaks,akStatsExtra};
   window.__st={STAT,STO,stAll,stLkAll,stCtx,stDemoCtx,stCalc,stRender,stStreaks,SX,stDay,stAdd,stLook,lnEnter,lnLeave,LN,CH};
   window.__app={ttsTidy,renderCards,get cards(){return cards},deconj,stemVariants,nominal,analyze,known,get cues(){return cues},addFromText,parseSub,pctOf,gloss,G:()=>G,setCues,openSheet,sel,toggleSel,makeCard,setOff,setRate,get off(){return off}};
