@@ -8125,8 +8125,21 @@ function akWeb(kind,did){
   AKW.did=did; fr.src='akweb.html?r='+encodeURIComponent(route)+'&t='+Date.now();
   if(kind==='graphs'){
     const bd=document.createElement('div'); bd.className='bd';
-    fr.style.cssText='display:block;flex:none;width:100%;height:min(68vh,660px);min-height:340px;border:0;background:#1c1c1c';
-    const extra=akStatsExtra(did,true); AKW.statsExtra=extra; bd.append(fr,extra); scr.append(bd);
+    fr.style.cssText='display:block;flex:1 1 auto;width:100%;height:100%;min-height:0;border:0;background:#1c1c1c';
+    const extra=akStatsExtra(did,true); AKW.statsExtra=extra; bd.append(fr); scr.append(bd);
+    const attachExtra=(force=false)=>{
+      try{
+        const d=fr.contentDocument; if(!d||!d.body)return false;
+        if(extra.ownerDocument===d&&extra.isConnected)return true;
+        const bodyText=(d.body.innerText||'').trim(); if(bodyText.length<20&&!force)return false;
+        const style=[...document.head.querySelectorAll('style')].find(x=>x.textContent.includes('.sxc>header'));
+        if(style&&!d.getElementById('mfAkStatsCardsStyle')){ const copy=d.createElement('style'); copy.id='mfAkStatsCardsStyle'; copy.textContent=style.textContent; d.head.append(copy) }
+        const candidates=[d.scrollingElement,d.body,...d.body.querySelectorAll('*')].filter(e=>e&&e.clientHeight>160&&e.scrollHeight>e.clientHeight+60&&/(auto|scroll)/.test(fr.contentWindow.getComputedStyle(e).overflowY));
+        candidates.sort((a,b)=>b.scrollHeight-a.scrollHeight);
+        const mount=d.querySelector('main')||candidates[0]||d.body; mount.append(extra); return true;
+      }catch(e){ return false }
+    };
+    fr.addEventListener('load',()=>{ let tries=0; const retry=()=>{ if(attachExtra())return; if(++tries>=20){attachExtra(true);return} setTimeout(retry,250) }; setTimeout(retry,250) });
   } else scr.append(fr);
   scr._frame=fr;
   scr._back=()=>{ if(kind==='deck-options'&&!scr._closing){ try{ const w=fr.contentWindow; if(w&&w.anki&&w.anki.deckOptionsPendingChanges){ scr._closing=true; w.anki.deckOptionsPendingChanges(); setTimeout(()=>{ scr._closing=false },1500); return true } }catch(e){} } return false };
