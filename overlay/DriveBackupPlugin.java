@@ -156,7 +156,13 @@ public class DriveBackupPlugin extends Plugin {
                 String finishedName = currentName;
                 currentUri = null;
                 currentName = null;
-                if (finishedName != null) prune(finishedName.startsWith("Minerador-Anki-") ? "Minerador-Anki-" : "Minerador-copia-");
+                if (finishedName != null) {
+                    if (finishedName.startsWith("Minerador-Anki-")) prune("Minerador-Anki-", "Minerador-Anki-manual.colpkg");
+                    else if (finishedName.startsWith("Minerador-copia")) {
+                        prune("Minerador-copia", "Minerador-copia.json");
+                        prune("Minerador-Anki-", "Minerador-Anki-manual.colpkg");
+                    }
+                }
                 call.resolve();
             } catch (Exception e) {
                 closeOutput();
@@ -202,7 +208,7 @@ public class DriveBackupPlugin extends Plugin {
         return created;
     }
 
-    private void prune(String prefix) {
+    private void prune(String prefix, String keepName) {
         try {
             String savedTree = prefs().getString(TREE, null);
             if (savedTree == null) return;
@@ -217,7 +223,7 @@ public class DriveBackupPlugin extends Plugin {
                 int nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
                 while (cursor.moveToNext()) {
                     String name = nameCol >= 0 ? cursor.getString(nameCol) : "";
-                    if (name.startsWith(prefix)) {
+                    if (name.startsWith(prefix) && !name.equals(keepName)) {
                         docs.add(new NamedDocument(name, DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(idCol))));
                     }
                 }

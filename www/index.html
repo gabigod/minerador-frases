@@ -894,8 +894,9 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
           <input type="file" id="bakIn" accept=".json,application/json" hidden>
           <div class="note" id="bakRes">O arquivo leva as palavras conhecidas, os cartões salvos, as traduções e explicações da IA, as estatísticas de estudo, onde você parou em cada vídeo e os ajustes. As chaves da IA e o token do GitHub não vão junto, por segurança. Os cartões do Anki têm a própria exportação: menu Anki → Exportar para o Anki.</div>
           <h3>Backup automático no Google Drive</h3>
-          <div class="row"><button class="btn" id="driveFolder">Escolher pasta no Drive</button><label class="note" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="driveAuto"> ao entrar no app</label></div>
-          <div class="note" id="driveStatus">O seletor abrirá no Google Drive. Se aparecer o armazenamento do celular, abra o menu lateral e escolha Google Drive. Selecione uma pasta para guardar os dados e a coleção do Anki.</div>
+          <div class="row"><button class="btn" id="driveFolder">Escolher pasta no Drive</button><label class="note" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="driveAuto"> backup dos dados ao entrar</label></div>
+          <div class="row"><button class="btn" id="driveAnkiNow">Fazer backup manual do Anki</button></div>
+          <div class="note" id="driveStatus">O backup automático salva e substitui um único arquivo com os dados do app. A coleção do Anki, por ser grande, só será enviada quando você tocar no botão de backup manual.</div>
           <div class="row"><button class="btn" id="bCopy">Copiar todas as palavras</button><button class="btn" id="bWipe">Apagar banco</button></div>
           <div class="note" id="dbNote"></div>
           <h3>Sincronizar entre aparelhos</h3>
@@ -4002,7 +4003,7 @@ function toast(m,ms){const t=$('#toast');t.textContent=m;t.hidden=false;clearTim
 const APPVER='2026.12.05-1913'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
-function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
+function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4){ try{ aiUseRender() }catch(e){} setTimeout(()=>driveRefreshUI(),0) } document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
 /* em pé: a legenda sai de cima do vídeo e fica na área preta logo acima dele */
 const PORM=window.matchMedia('(max-aspect-ratio:1/1)'); let layPor=null, layFs=null;
 try{ PORM.addEventListener('change',()=>{ try{ updateSelBar() }catch(e){} }) }catch(e){}
@@ -5411,7 +5412,6 @@ async function doBackup(){
 }
 const DRIVE={busy:false,last:0};
 function drivePlugin(){ try{ if(!isNative())return null; return DRIVE.p||(DRIVE.p=window.Capacitor.registerPlugin('DriveBackup')) }catch(e){ return null } }
-function driveStamp(){ const d=new Date(); return d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')+'-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0')+String(d.getSeconds()).padStart(2,'0')+'-'+String(d.getMilliseconds()).padStart(3,'0') }
 function bytesB64(bytes){ let s=''; for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,Math.min(i+32768,bytes.length))); return btoa(s) }
 async function driveWriteBlob(blob,name,mime,onStep){
   const p=drivePlugin(); if(!p)throw new Error('Backup do Drive só funciona no aplicativo Android');
@@ -5423,33 +5423,42 @@ async function driveWriteBlob(blob,name,mime,onStep){
   }catch(e){ try{await p.abortFile()}catch(_){} throw e }
 }
 async function driveRefreshUI(){
-  const b=$('#driveFolder'), c=$('#driveAuto'), s=$('#driveStatus'); if(!b||!c||!s)return;
+  const b=$('#driveFolder'), c=$('#driveAuto'), a=$('#driveAnkiNow'), s=$('#driveStatus'); if(!b||!c||!s)return;
   c.checked=!!lsGet('mf-drive-auto',false); const p=drivePlugin();
-  if(!p){ b.disabled=true; c.disabled=true; s.textContent='O backup para o Drive está disponível no APK Android.'; return }
-  try{ const r=await p.status(); b.disabled=false; c.disabled=!r.configured; s.textContent=r.configured?'Pasta do Google Drive vinculada. O backup será atualizado ao entrar no app quando esta opção estiver ligada. São guardadas as 14 cópias mais recentes de cada tipo.':'Escolha uma pasta no Google Drive. Se o seletor abrir no celular, use o menu lateral para mudar para Google Drive.' }
+  if(!p){ b.disabled=true; c.disabled=true; if(a)a.disabled=true; s.textContent='O backup para o Drive está disponível no APK Android.'; return }
+  try{ const r=await p.status(); b.disabled=false; c.disabled=!r.configured; if(a)a.disabled=!r.configured; s.textContent=r.configured?'Pasta do Google Drive vinculada. Os dados do app atualizam um único arquivo ao entrar. O Anki só será enviado quando você tocar no botão manual.':'Escolha uma pasta no Google Drive. Se o seletor abrir no celular, use o menu lateral para mudar para Google Drive.' }
   catch(e){s.textContent='Não consegui verificar a pasta do Drive: '+String(e&&e.message||e).slice(0,100)}
 }
 async function driveAutoBackup(force){
   if(DRIVE.busy||!isNative()||!lsGet('mf-drive-auto',false)||V2.hold)return;
   const last=+lsGet('mf-drive-last',0); if(!force&&Date.now()-last<10*60*1000)return; if(Date.now()-last<2*60*1000)return;
   const p=drivePlugin(), status=$('#driveStatus'); if(!p)return;
-  DRIVE.busy=true; const stamp=driveStamp();
+  DRIVE.busy=true;
   try{
     const st=await p.status(); if(!st.configured){ if(status)status.textContent='Escolha primeiro uma pasta do Google Drive.'; return }
     if(status)status.textContent='Preparando a cópia dos dados…';
     const data=makeBackupBlob();
-    await driveWriteBlob(data,'Minerador-copia-'+stamp+'.json','application/json',(i,n)=>{if(status)status.textContent='Enviando dados ao Drive… '+Math.round(i*100/n)+'%' });
-    await anLoad();
-    if(AKN.col){
-      if(status)status.textContent='Preparando a coleção do Anki…';
-      const pkg=await anExport({media:true,onStep:(t,f)=>{if(status)status.textContent=t+(f!=null?' '+Math.round(f*100)+'%':'')} });
-      await driveWriteBlob(pkg.blob,'Minerador-Anki-'+stamp+'.colpkg','application/octet-stream',(i,n)=>{if(status)status.textContent='Enviando coleção ao Drive… '+Math.round(i*100/n)+'%' });
-    }
+    await driveWriteBlob(data,'Minerador-copia.json','application/json',(i,n)=>{if(status)status.textContent='Enviando dados ao Drive… '+Math.round(i*100/n)+'%' });
     lsSet('mf-drive-last',Date.now());
-    if(status)status.textContent='Backup automático salvo no Google Drive às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+'. '+(AKN.col?'Dados e coleção do Anki incluídos.':'Dados do app incluídos.');
+    if(status)status.textContent='Backup dos dados salvo no Google Drive às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+'. O mesmo arquivo foi atualizado; a coleção do Anki não foi incluída.';
   }catch(e){ if(status)status.textContent='Backup no Drive não concluído: '+String(e&&e.message||e).slice(0,130) }
   finally{ DRIVE.busy=false }
 }
+async function driveManualAnki(){
+  const status=$('#driveStatus'), button=$('#driveAnkiNow'), p=drivePlugin();
+  if(DRIVE.busy||!p)return;
+  DRIVE.busy=true; if(button)button.disabled=true;
+  try{
+    const st=await p.status(); if(!st.configured)throw new Error('Escolha primeiro a pasta do Google Drive.');
+    await anLoad(); if(!AKN.col)throw new Error('Não há uma coleção do Anki neste aparelho.');
+    if(status)status.textContent='Preparando o backup manual do Anki…';
+    const pkg=await anExport({media:true,onStep:(t,f)=>{if(status)status.textContent=t+(f!=null?' '+Math.round(f*100)+'%':'')} });
+    await driveWriteBlob(pkg.blob,'Minerador-Anki-manual.colpkg','application/octet-stream',(i,n)=>{if(status)status.textContent='Enviando backup do Anki ao Drive… '+Math.round(i*100/n)+'%' });
+    if(status)status.textContent='Backup manual do Anki salvo no Drive. O arquivo Minerador-Anki-manual.colpkg foi atualizado, sem criar cópias extras.';
+  }catch(e){if(status)status.textContent='Backup manual do Anki não concluído: '+String(e&&e.message||e).slice(0,130)}
+  finally{DRIVE.busy=false;if(button)button.disabled=false}
+}
+$('#driveAnkiNow').onclick=driveManualAnki;
 $('#driveFolder').onclick=async()=>{
   const p=drivePlugin(); if(!p){ if($('#driveStatus'))$('#driveStatus').textContent='Escolher uma pasta do Drive só está disponível no APK Android.'; return }
   const b=$('#driveFolder'); b.disabled=true;
