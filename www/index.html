@@ -4697,6 +4697,7 @@ async function aiNative(role,body,est){
 }
 const ASRP='Transcribe the Korean speech in this audio clip from a movie or drama, as subtitles.\nReply ONLY with a JSON array: [{"s":start,"e":end,"t":"Korean text"}]\n- s and e are seconds from the start of THIS clip, with one decimal.\n- One subtitle per spoken line (at most two short sentences, about 40 characters).\n- Write exactly what is said, in Korean (Hangul). No translation, no speaker names, no descriptions of sounds or music.\n- Most clips do contain speech, often quiet or with music/noise over it: listen carefully and transcribe it anyway.\n- Reply [] ONLY if the whole clip truly has no speech at all.';
 const asrT=v=>{ if(typeof v==='number')return v; const m=String(v||'').trim().match(/^(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/); if(m)return (+(m[1]||0))*3600+(+m[2])*60+(+m[3]); return parseFloat(v)||0 };
+const asrClock=t=>{ t=Math.max(0,Math.floor(+t||0)); return Math.floor(t/60)+':'+String(t%60).padStart(2,'0') };
 const ASRWAV={force:false,no:false};
 const asrDesc=seg=>{ const a=seg.ai; if(!a)return seg.mime==='audio/mp3'?'MP3':seg.mime; return 'AAC'+(a.ot===5?' HE':a.ot===29?' HEv2':a.ot!==2?' tipo '+a.ot:'')+', '+(a.raw===0?'canais não informados':a.raw>2?(a.raw===6?'5.1':a.raw===7?'7.1':a.raw+' canais'):a.raw===1?'mono':'estéreo')+', '+Math.round(a.rate/1000)+' kHz' };
 async function asrWav(seg){
@@ -4725,12 +4726,12 @@ async function asrSeg(seg,ctx){
       seg=w; audio={inlineData:{mimeType:'audio/wav',data:u8b64(w.bytes)}}; ailNote('O Google recusou o áudio ('+asrDesc(seg)+'). O app passou a converter cada trecho para WAV.'); ASRWAV.force=true;
       try{ return await ask0(role,temp) }catch(e3){ if(/thinking/i.test(String(e3&&e3.message)))throw e3; if(/HTTP 400/.test(String(e3&&e3.message)))throw new Error('o Google recusou o áudio mesmo convertido ('+String(e3.message).slice(9,120)+')'); throw e3 } } };
   if(ASRWAV.force&&seg.mime!=='audio/wav'){ try{ seg=await asrWav(seg); audio={inlineData:{mimeType:'audio/wav',data:u8b64(seg.bytes)}} }catch(e){} }
-  /* vazio ou resposta quebrada: tenta de novo; na segunda vez, com um modelo melhor */
+  /* Cada trecho recebe seu próprio fallback. Os limites globais antigos esgotavam as tentativas
+     após alguns vazios e deixavam o restante do vídeo sem legenda. */
   let arr=await ask('ouvir',0);
-  if(!arr||!arr.length){ TR.retry=(TR.retry||0)+1; arr=await ask('ouvir',0.3)||[];
-    if(!arr.length&&(TR.best||0)<12){ TR.best=(TR.best||0)+1; try{ arr=await ask('ouvir2',0)||[] }catch(e){ arr=[] } }
-    if(!arr.length&&(TR.half||0)<10&&!ASRWAV.no){ /* ainda nada: ouve cada metade do trecho separada */
-      TR.half=(TR.half||0)+1;
+  if(!arr||!arr.length){ arr=await ask('ouvir',0.3)||[];
+    if(!arr.length){ try{ arr=await ask('ouvir2',0)||[] }catch(e){ arr=[] } }
+    if(!arr.length&&!ASRWAV.no){ /* ainda nada: ouve cada metade do trecho separada */
       try{ const w=seg.mime==='audio/wav'?seg:await asrWav(seg); const u=w.bytes, R=16000;
         const pcm=new Int16Array(u.buffer.slice(u.byteOffset+44,u.byteOffset+u.byteLength)), mid=pcm.length>>1, ov=3*R;
         for(const [i0,sh] of [[0,0],[Math.max(0,mid-ov),(mid-ov)/R]]){
@@ -4759,14 +4760,15 @@ async function asrStart(af){
   let st=null; try{ st=store.ok&&await tx('kv','readonly',s=>s.get('asr:'+key)) }catch(e){}
   const old=st&&st.seg!==ASR_SEG; const oldC=st&&!old?(st.old||st.cues||[]):[], base=st&&!old?(st.base!=null?st.base:st.next||0):0, done=st&&!old&&st.done?st.done:{};
   /* vários trechos ao mesmo tempo: um por chave do Google (até 4) */
-  const W=Math.max(1,Math.min(4,aiKeys().length)), running=new Set(); let err=null, from=base, total=0;
+  const W=Math.max(1,Math.min(4,aiKeys().length)), running=new Set(), noAudioSegs=[]; let err=null, from=base, total=0;
   while(done[from])from+=ASR_SEG;
   const cnt=()=>{ let n=oldC.length, k=0; for(const t in done){ n+=done[t].length; k++ } TR.n=n; if(total)TR.pct=Math.min(99,Math.round(100*(base+k*ASR_SEG)/total)) };
   const save=()=>{ try{ if(store.ok)tx('kv','readwrite',s=>s.put({seg:ASR_SEG,base,old:oldC,done,name},'asr:'+key)).catch(()=>{}) }catch(e){} const o=ssGet(); o.asr[key]=1; delete o.asrDel[key]; ssSet(o); syncSoon(60000) };
   try{
     const gen=await audioSegs(f,from);
     for await(const seg of gen){ if(my!==TR.g)return; if(err)break; total=seg.total||total;
-      if(done[seg.t0]||!seg.bytes.length){ cnt(); asrUI(); continue }
+      if(done[seg.t0]&&done[seg.t0].length){ cnt(); asrUI(); continue }
+      if(!seg.bytes.length){ done[seg.t0]=[]; noAudioSegs.push(seg.t0); cnt(); save(); asrUI(); continue }
       while(running.size>=W&&!err)await Promise.race(running); if(err||my!==TR.g)break;
       const pv=done[seg.t0-ASR_SEG]||(seg.t0-ASR_SEG<base?oldC:[]);
       const job=asrSeg(seg,{names:asrNames(),prev:pv.slice(-3).map(c=>c.t)}).then(part=>{ if(my!==TR.g)return; done[seg.t0]=part; cnt(); save(); asrUI() }).catch(e=>{ if(!err)err=e }).finally(()=>running.delete(job));
@@ -4775,7 +4777,9 @@ async function asrStart(af){
     const cues=oldC.slice(); for(const t in done)cues.push(...done[t]);
     const fin=asrFix(cues); if(!fin.length)throw new Error('a IA não encontrou falas em coreano');
     const id=await addSub(name+' (IA)',fin,'ia',vk||undefined); try{ if(store.ok)await tx('kv','readwrite',s=>s.delete('asr:'+key)) }catch(e){} { const o=ssGet(); delete o.asr[key]; o.asrDel[key]=Date.now(); ssSet(o) } syncSoon(3000);
-    TR.pct=100; const emptyN=Object.values(done).filter(a=>!a||!a.length).length; TR.note='Pronta: '+fin.length+' falas.'+(emptyN?' Em '+emptyN+' trecho'+(emptyN>1?'s':'')+' de 30 s não achei fala (música ou silêncio).':'')+' Ela já está na lista de legendas'+(vk?'.':' (toque em “Usar no vídeo” depois de abrir o vídeo).');
+    TR.pct=100; const emptyAt=[...new Set(noAudioSegs.concat(Object.entries(done).filter(([,a])=>!a||!a.length).map(([t])=>+t)))].sort((a,b)=>a-b);
+    const emptyTxt=emptyAt.slice(0,8).map(t=>asrClock(t)+'–'+asrClock(t+ASR_SEG)).join(', ')+(emptyAt.length>8?'…':'');
+    TR.note='Pronta: '+fin.length+' falas.'+(emptyAt.length?' Em '+emptyAt.length+' trecho'+(emptyAt.length>1?'s':'')+' de 30 s a IA não retornou legenda'+(emptyTxt?' ('+emptyTxt+')':'')+'.':'')+' Ela já está na lista de legendas'+(vk?'.':' (toque em “Usar no vídeo” depois de abrir o vídeo).');
     if(vk&&curKey===vk){ setCues(fin); CUESIA=true; setPane(0) } toast('Legenda criada pela IA: '+fin.length+' falas');
     const m=SUBS.find(x=>x.id===id); if(m&&!m.done&&!AN.q.includes(m.id)){ m.queued=true; AN.q.push(m.id); saveSubsIdx(); anRun() }
   }catch(e){ if(my===TR.g)TR.note='Parou em '+TR.pct+'%: '+String(e&&e.message||e).slice(0,140)+(TR.n?' O que já foi feito fica guardado; toque em “Criar legenda com IA” para continuar.':'') }
