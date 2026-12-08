@@ -4678,21 +4678,23 @@ async function audioSegs(f,from){ const h=new Uint8Array(await f.slice(0,12).arr
 /* modelos que recusam o ajuste de “pensar” (lembrado entre aberturas do app) */
 const THINKNO=new Set(lsGet('mf-thinkno',[]));
 async function aiNative(role,body,est){
-  const t0=Date.now(); let last=null, tries=0;
-  for(;;){ const cands=await roleCands(role); if(!cands.length)throw last||new Error('nenhum modelo disponível nas suas chaves');
+  const t0=Date.now(), captionRole=role==='ouvir'||role==='ouvir2', failedNow=new Set(); let last=null, tries=0;
+  for(;;){ let cands=await roleCands(role), fastRetry=false; if(!cands.length)throw last||new Error('nenhum modelo disponível nas suas chaves');
+    if(captionRole&&failedNow.size){ fastRetry=true; const fresh=cands.filter(c=>!failedNow.has(c.k+'|'+c.m)); if(fresh.length)cands=fresh; else failedNow.clear() }
     const {c:pk,w}=qPick(cands,est); if(!pk||w===Infinity)throw last||new Error('a cota grátis de hoje acabou em todas as chaves');
-    if(w>0){ if(Date.now()-t0+w>240000)throw last||new Error('limite por minuto'); ailWait(role,Math.min(w,15000),'limite por minuto'); await sleep(Math.min(w,15000)); continue }
+    if(w>0){ if(captionRole&&fastRetry){ /* após erro na legenda, ignora o cooldown e tenta já */ }
+      else { if(Date.now()-t0+w>240000)throw last||new Error('limite por minuto'); ailWait(role,Math.min(w,15000),'limite por minuto'); await sleep(Math.min(w,15000)); continue } }
     if(++tries>8)throw last||new Error('a IA não respondeu');
     const s=qTake(pk), lg=ailAdd(role,pk,TR.run?'“'+TR.name+'” '+TR.pct+'%':'');
     let bd=body; const thk=!!(body&&body.generationConfig&&body.generationConfig.thinkingConfig);
     if(thk){ bd=JSON.parse(JSON.stringify(body)); if(THINKNO.has(pk.m))delete bd.generationConfig.thinkingConfig; else if(/gemini-3/i.test(pk.m)&&bd.generationConfig.thinkingConfig.thinkingBudget===0)bd.generationConfig.thinkingConfig={thinkingLevel:'low'} }
     try{ const d=await gReq('POST',gBase()+'/models/'+pk.m+':generateContent',bd,pk.k,TMO[role]||60000); s.c429=0; if(MBUSY[pk.m])MBUSY[pk.m].n=0; const u=d&&d.usageMetadata&&d.usageMetadata.totalTokenCount; s.tok.push([Date.now(),u||est]); AILAST[role]=pk.m; ailEnd(lg,true,u?u+' tokens':''); return d }
     catch(e){ const em=String(e&&e.message||e); s.tok.push([Date.now(),est]); last=e; ailEnd(lg,false,/HTTP 429/.test(em)?'limite da cota':/HTTP 599/.test(em)?em.slice(9)+', trocando de modelo':/HTTP 5\d\d/.test(em)?'servidor do Google ocupado':em.slice(0,90));
-      if(!/HTTP \d/.test(em))throw e;
+      if(!/HTTP \d/.test(em)){ if(captionRole){ failedNow.add(pk.k+'|'+pk.m); continue } throw e }
       if(/API key not valid|API_KEY_INVALID|not been used|has been disabled/i.test(em)||/HTTP 401/.test(em)){ BADKEYS.add(pk.k); continue }
       if(/HTTP 400/.test(em)&&thk&&!THINKNO.has(pk.m)&&!/API key|API_KEY/i.test(em)){ THINKNO.add(pk.m); lsSet('mf-thinkno',[...THINKNO]); ailNote(mName(pk.m)+' não aceitou o ajuste de “pensar”: tentando sem ele'); continue }
       if(/HTTP (400|403|404)/.test(em)&&/model|not found|not supported|permission/i.test(em)){ DROP.add(pk.k+'|'+pk.m); continue }
-      if(/HTTP (429|5\d\d)/.test(em)){ qFail(pk,em); continue }
+      if(/HTTP (429|5\d\d)/.test(em)){ qFail(pk,em); if(captionRole)failedNow.add(pk.k+'|'+pk.m); continue }
       throw e } }
 }
 const ASRP='Transcribe the Korean speech in this audio clip from a movie or drama, as subtitles.\nReply ONLY with a JSON array: [{"s":start,"e":end,"t":"Korean text"}]\n- s and e are seconds from the start of THIS clip, with one decimal.\n- One subtitle per spoken line (at most two short sentences, about 40 characters).\n- Write exactly what is said, in Korean (Hangul). No translation, no speaker names, no descriptions of sounds or music.\n- Most clips do contain speech, often quiet or with music/noise over it: listen carefully and transcribe it anyway.\n- Reply [] ONLY if the whole clip truly has no speech at all.';
@@ -5886,7 +5888,7 @@ const OLP={groq:['https://api.groq.com/openai/v1','llama-3.3-70b-versatile'],gem
 const aiCfg=()=>{ const m=aiMode(); if(m==='online'){ const ks=aiKeys(); return {url:(prefs.olUrl||OLDEF.url).trim().replace(/\/+$/,''),model:OLDEF.model,model2:OLDEF.model2,key:ks[0]||'',keys:ks,lang:prefs.aiEn?'en':'pt'} }
   return {url:m==='embed'?(prefs.embName?'embed':''):(prefs.aiUrl||'').trim().replace(/\/+$/,''),model:(prefs.aiModel||'').trim(),lang:prefs.aiEn?'en':'pt'} };
 /* tempo máximo por pedido: se a IA não responder nesse tempo, cancela e o app troca de modelo */
-const TMO={manual:8000,frases:20000,rapido:20000,pesado:60000,ouvir:15000,ouvir2:15000};
+const TMO={manual:8000,frases:20000,rapido:20000,pesado:60000,ouvir:30000,ouvir2:30000};
 const tmoMsg=ms=>'HTTP 599 a IA não respondeu em '+Math.round(ms/1000)+' s';
 function withTO(p,ms,onTO){ if(!ms)return p; let t; return Promise.race([p,new Promise((_,rej)=>{ t=setTimeout(()=>{ try{onTO&&onTO()}catch(e){} rej(new Error(tmoMsg(ms))) },ms) })]).finally(()=>clearTimeout(t)) }
 async function aiHttp(method,url,body,key,ms){
