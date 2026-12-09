@@ -5300,7 +5300,7 @@ $('#stVp').onclick=e=>{ e.stopPropagation(); showVidStats() }; $('#stVp').onkeyd
 $('#dictReset').onclick=()=>{ if(prefs.dict){ delete prefs.dict; lsSet('mf-prefs',prefs) } toast('Dicionário volta ao lugar de antes'); try{ if(!$('#sheet').hidden)placeSheet() }catch(err){} };
 })();
 $('#cutSel').onchange=e=>{ prefs.cutMode=e.target.value==='simple'?'simple':'smart'; lsSet('mf-prefs',prefs); toast(prefs.cutMode==='simple'?'Corte simples do áudio':'Corte inteligente do áudio') };
-$('#bFull').onclick=()=>{ if(isNative()){document.body.classList.toggle('fs');return} try{ document.fullscreenElement?document.exitFullscreen():$('#app').requestFullscreen().catch(()=>toast('Tela cheia indisponível aqui')) }catch(e){toast('Tela cheia indisponível aqui')} };
+$('#bFull').onclick=()=>{ if(isNative()){ const on=!document.body.classList.contains('fs'); document.body.classList.toggle('fs',on); try{ window.Capacitor.registerPlugin('Fullscreen').set({enabled:on}).catch(e=>console.warn('fullscreen',e)) }catch(e){console.warn('fullscreen',e)} if(on)orientApply('landscape',true); else orientApply(prefs.orient||'auto',true); return } try{ document.fullscreenElement?document.exitFullscreen():$('#app').requestFullscreen().catch(()=>toast('Tela cheia indisponível aqui')) }catch(e){toast('Tela cheia indisponível aqui')} };
 document.addEventListener('fullscreenchange',()=>{
   const on=!!document.fullscreenElement; document.body.classList.toggle('fs',on);
   try{ if(on&&screen.orientation&&screen.orientation.lock)screen.orientation.lock('landscape').catch(()=>{}); else if(!on&&screen.orientation&&screen.orientation.unlock)screen.orientation.unlock() }catch(e){}
