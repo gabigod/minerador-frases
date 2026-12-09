@@ -2,8 +2,11 @@ package com.tem.minerador;
 
 import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
 import android.view.WindowManager;
 
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -27,6 +30,8 @@ public class MainActivity extends BridgeActivity {
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(lp);
         }
+        setupSystemBarInsets();
+        applySystemBars();
     }
 
     @Override
@@ -42,6 +47,26 @@ public class MainActivity extends BridgeActivity {
         applySystemBars();
     }
 
+    private void setupSystemBarInsets() {
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        View content = findViewById(android.R.id.content);
+        if (content == null) return;
+        final int baseLeft = content.getPaddingLeft();
+        final int baseTop = content.getPaddingTop();
+        final int baseRight = content.getPaddingRight();
+        final int baseBottom = content.getPaddingBottom();
+        ViewCompat.setOnApplyWindowInsetsListener(content, (view, windowInsets) -> {
+            Insets safe = immersiveFullscreen
+                ? Insets.NONE
+                : windowInsets.getInsetsIgnoringVisibility(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(baseLeft + safe.left, baseTop + safe.top,
+                baseRight + safe.right, baseBottom + safe.bottom);
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(content);
+    }
+
     private void applySystemBars() {
         WindowInsetsControllerCompat controller =
             WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
@@ -52,5 +77,7 @@ public class MainActivity extends BridgeActivity {
             controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_DEFAULT);
             controller.show(WindowInsetsCompat.Type.systemBars());
         }
+        View content = findViewById(android.R.id.content);
+        if (content != null) ViewCompat.requestApplyInsets(content);
     }
 }
