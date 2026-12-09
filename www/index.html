@@ -3315,6 +3315,19 @@ function stAll(){ /* junta os aparelhos: soma contadores e mapas; palavras conhe
   put(STAT.d); for(const [dev,dd] of Object.entries(STO))if(dev!==STAT.dev)put(dd);
   for(const c of cards){ if(!c.at)continue; const k=stDayK(new Date(c.at)), o=out[k]||(out[k]={}); o.cs=(o.cs||0)+1; o.cw=(o.cw||0)+((c.words||[]).length) }
   return out }
+function stAddAnkiCards(days){
+  const col=AKN.col; if(!col)return 0; let added=0;
+  for(const c of col.cards.values()){
+    const n=col.notes.get(c.nid); let ms=Number(c.id);
+    if(ms>0&&ms<1e11)ms*=1000;
+    if(!(ms>=946684800000&&ms<=Date.now()+365*864e5)){
+      ms=Number(n&&n.id); if(ms>0&&ms<1e11)ms*=1000;
+      if(!(ms>=946684800000&&ms<=Date.now()+365*864e5))ms=Number(col.importedAt)||Date.now();
+    }
+    const k=stDayK(new Date(ms)), d=days[k]||(days[k]={}); d.cs=(d.cs||0)+1; added++;
+  }
+  return added;
+}
 function stLkAll(){ const out={}, put=(dd)=>{ const m=dd&&dd['~lk']; if(m&&typeof m==='object')for(const [w,n] of Object.entries(m))out[w]=(out[w]||0)+n }; put(STAT.d); for(const [dev,dd] of Object.entries(STO))if(dev!==STAT.dev)put(dd); return out }
 function stSnapOut(){ const o={}; o[STAT.dev]=STAT.d; for(const [k,v] of Object.entries(STO))if(k!==STAT.dev)o[k]=v; return o }
 function stMerge(r){ if(!r||typeof r!=='object')return; let ch=false; for(const [dev,dd] of Object.entries(r)){ if(dev===STAT.dev||!dd||typeof dd!=='object')continue; const mine=STO[dev]||(STO[dev]={});
@@ -6549,7 +6562,8 @@ let sxT=null; function stRenderSoon(){ clearTimeout(sxT); sxT=setTimeout(()=>{ i
 addEventListener('resize',()=>{ if(pane===6)stRenderSoon() });
 const stAct=(ctx,k)=>{ const o=ctx.days[k]||{}; return (o.sec||0)>=60||(o.cs||0)>0 };
 function stCtx(){
-  const days=stAll(), lib=Object.entries(posDB()).map(([k,v])=>({n:sxVid(v.n),t:v.t||0,d:v.d||0,at:v.at||0})).filter(v=>v.n);
+  const days=stAll(); stAddAnkiCards(days);
+  const lib=Object.entries(posDB()).map(([k,v])=>({n:sxVid(v.n),t:v.t||0,d:v.d||0,at:v.at||0})).filter(v=>v.n);
   const lkp=stLkAll(), top=Object.entries(lkp).sort((a,b)=>b[1]-a[1]).slice(0,10).map(([w,n])=>{ const gs=G[w]; return {w,n,g:gs&&gs[0]?gs[0][1]:'',k:known.has(w)} });
   const cl=cards.filter(c=>c.at).map(c=>({k:stDayK(new Date(c.at)),v:sxVid(c.video)||'(sem vídeo)',w:(c.words||[]).length}));
   return {today:stDayK(),days,known:known.size,top,lib,cl,subs:{n:SUBS.length,done:SUBS.filter(x=>x.done).length},demo:false} }
@@ -6665,7 +6679,7 @@ function stRender(){
     add(CH.card({title:'Biblioteca',sub:L.length?L.length+' vídeo'+(L.length===1?'':'s')+' no histórico':'vídeos que você abriu',html:L.length?CH.seg([{t:'Terminados',s:'viu 90% ou mais',v:fin,c:'var(--s1)'},{t:'Em andamento',s:'entre 5% e 90%',v:run,c:'var(--h2)'},{t:'Só começados',s:'menos de 5%',v:st,c:'var(--h1)'}]):'<div class="sxe">Abra um vídeo para ele aparecer aqui.</div>'})) }
   { const rows=ctx.top.map(x=>({name:x.w,lang:'ko',inl:1,v:x.n,vt:x.n+'×',sub:(x.g?x.g:'')+(x.k?(x.g?' · ':'')+'já conhecida':'')}));
     add(CH.card({title:'Palavras que você mais consulta',sub:'de sempre',html:CH.hbars(rows,'Toque nas palavras da legenda e as mais consultadas aparecem aqui.'),table:{head:['Palavra','Consultas'],rows:ctx.top.map(x=>[x.w+(x.g?' — '+x.g:''),String(x.n)])}})) }
-  add('<div class="note">Tempo, falas, consultas, horários e vídeos contam a partir da versão 2.1 e somam todos os aparelhos sincronizados.</div>');
+  add('<div class="note">Tempo, falas, consultas, horários e vídeos contam a partir da versão 2.1 e somam todos os aparelhos sincronizados. Frases salvas também inclui os cartões da coleção do Anki, pela data de criação.</div>');
   box.textContent=''; box.append(root);
   box.querySelectorAll('.stSeg button[data-r]').forEach(b=>b.onclick=()=>{ SX.rng=b.dataset.r; lsSet('mf-str',SX.rng); stRender() });
   box.querySelectorAll('.stSeg button[data-m]').forEach(b=>b.onclick=()=>{ SX.m=b.dataset.m; lsSet('mf-stm2',SX.m); stRender() });
@@ -6678,6 +6692,7 @@ function stRender(){
 const SRSX=window.SRS, ACX=window.AnkiCol;
 const AKN={col:null,ready:false,loading:null,dev:'',seq:0,seen:{},undo:[],sess:null,did:1,counts:null,cntT:null,listeners:new Set(),fwdT:null,saveQ:Promise.resolve(),evN:0,lastId:0};
 const anEmit=what=>{ for(const f of AKN.listeners){ try{ f(what) }catch(e){} } };
+AKN.listeners.add(what=>{ if((what==='load'||what==='counts')&&pane===6)stRenderSoon() });
 /* ---- IndexedDB próprio (não mexe no banco antigo do app) ---- */
 let anDB=null;
 function anOpen(){ if(anDB)return Promise.resolve(anDB); return new Promise((res,rej)=>{ const r=indexedDB.open('mf-anki',1); r.onupgradeneeded=()=>{ const d=r.result; if(!d.objectStoreNames.contains('base'))d.createObjectStore('base'); if(!d.objectStoreNames.contains('ev'))d.createObjectStore('ev',{keyPath:'n',autoIncrement:true}) }; r.onsuccess=()=>{ anDB=r.result; res(anDB) }; r.onerror=()=>rej(r.error) }) }
