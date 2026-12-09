@@ -4776,7 +4776,8 @@ async function asrStart(af){
   const old=st&&st.seg!==ASR_SEG; const oldC=st&&!old?(st.old||st.cues||[]):[], base=st&&!old?(st.base!=null?st.base:st.next||0):0, done=st&&!old&&st.done?st.done:{};
   /* vários trechos ao mesmo tempo: um por chave do Google (até 4) */
   const W=Math.max(1,Math.min(4,aiKeys().length)), running=new Set(), noAudioSegs=[]; let err=null, from=base, total=0;
-  while(done[from])from+=ASR_SEG;
+  // Um array vazio significa que a IA falhou neste trecho; não o trate como concluído ao retomar.
+  while(Array.isArray(done[from])&&done[from].length)from+=ASR_SEG;
   const cnt=()=>{ let n=oldC.length, k=0; for(const t in done){ n+=done[t].length; k++ } TR.n=n; if(total)TR.pct=Math.min(99,Math.round(100*(base+k*ASR_SEG)/total)) };
   const save=()=>{ try{ if(store.ok)tx('kv','readwrite',s=>s.put({seg:ASR_SEG,base,old:oldC,done,name},'asr:'+key)).catch(()=>{}) }catch(e){} const o=ssGet(); o.asr[key]=1; delete o.asrDel[key]; ssSet(o); syncSoon(60000) };
   try{
