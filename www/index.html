@@ -3796,13 +3796,13 @@ async function makeCard(idxs,voice){
   if(voice)card.aiVoice=true;
   else if($('#expAudio').checked){ const au=await captureClip(card.start,card.end,cs.map(c=>[Math.max(0,c.s+off/1000),Math.max(0,c.e+off/1000)])); if(au)card.audio=au }
   cards.unshift(card);
-  if(store.ok){try{await tx('cards','readwrite',s=>s.put(card))}catch(e){}}
+  await saveCardDB(card);
   renderCards(); queueNotes(card,Math.min(...idxs),Math.max(...idxs)); if(voice)ccVoiceSoon(); return card;
 }
 
 /* ---------- explicação da IA no campo Notes (automática) ---------- */
 let notesQ=Promise.resolve();
-async function saveCardDB(card){ syncDirty(); if(store.ok){try{await tx('cards','readwrite',s=>s.put(card))}catch(e){}} }
+async function saveCardDB(card,fromSync){ if(!fromSync){ card.syncAt=Date.now(); syncDirty() } if(store.ok){try{await tx('cards','readwrite',s=>s.put(card))}catch(e){}} if(!fromSync)syncSoon(5000) }
 function queueNotes(card,first,last){
   if(!card||!aiCfg().url||!(card.words||[]).length)return;
   card.notesBusy=true; renderCards();
@@ -3978,7 +3978,7 @@ function renderCards(){
     else if((c.words||[]).length&&aiCfg().url){const r=document.createElement('button'); r.className='btn'; r.style.marginTop='4px'; r.textContent=c.notesErr?'Tentar explicação da IA de novo':'Gerar explicação da IA'; r.onclick=()=>{ delete c.notesErr; queueNotes(c,null,null) }; b.append(r)}
     d.append(b0);
     const x=document.createElement('button'); x.textContent='×'; x.setAttribute('aria-label','Apagar frase salva');
-    x.onclick=async()=>{cards=cards.filter(k=>k.id!==c.id); CDEL.add(c.id); lsSet('mf-cdel',[...CDEL]); syncDirty(); if(store.ok){try{await tx('cards','readwrite',s=>s.delete(c.id))}catch(e){}} renderCards()};
+    x.onclick=async()=>{cards=cards.filter(k=>k.id!==c.id); CDEL.add(String(c.id)); lsSet('mf-cdel',[...CDEL]); syncDirty(); syncSoon(5000); if(store.ok){try{await tx('cards','readwrite',s=>s.delete(c.id))}catch(e){}} renderCards()};
     d.append(x); box.append(d);
   });
   if(typeof anAutoAddSoon==='function'&&cards.length)anAutoAddSoon();
@@ -5504,8 +5504,8 @@ $('#bakIn').onchange=async e=>{ const f=e.target.files&&e.target.files[0]; e.tar
 /* ---------- sincronização pelo GitHub Gist ---------- */
 const SY={busy:false};
 const GIST_DESC='minerador-frases-sync-v2';   /* a v2 não lê nem mexe no Gist antigo */
-function snapshot(){ return {app:'minerador-frases',ver:3,at:Date.now(),known:[...known],kdel:KDEL,kre:KRE,names:[...NAMES],aik:AIK,aikd:AIKD,
-  gla:GLA,glc:GLC,ai:{cache:AI.cache,saved:AI.saved},pos:lsGet('mf-pos',{}),seen:lsGet('mf-seen',{}),off:lsGet('mf-off',{}),stat:stSnapOut()} }
+function snapshot(){ return {app:'minerador-frases',ver:4,at:Date.now(),known:[...known],kdel:KDEL,kre:KRE,names:[...NAMES],aik:AIK,aikd:AIKD,
+  cards:cards.map(c=>{ const x=Object.assign({},c); delete x.notesBusy; delete x.audioBusy; return x }),cDel:[...CDEL].map(String),gla:GLA,glc:GLC,ai:{cache:AI.cache,saved:AI.saved},pos:lsGet('mf-pos',{}),seen:lsGet('mf-seen',{}),off:lsGet('mf-off',{}),stat:stSnapOut()} }
 async function mergeSnap(d){
   let nk=0, nc=0; try{ stMerge(d.stat) }catch(e){}
   const rd=d.kdel&&!Array.isArray(d.kdel)?d.kdel:{}, rr=d.kre||{};
@@ -5522,6 +5522,14 @@ async function mergeSnap(d){
   if(d.ai){ Object.assign(AI.cache,d.ai.cache||{}); Object.assign(AI.saved,d.ai.saved||{}); saveAI() }
   const pos=lsGet('mf-pos',{}); for(const [k,v] of Object.entries(d.pos||{})){ if(!pos[k]||(v&&v.at>pos[k].at))pos[k]=v } lsSet('mf-pos',pos); seenMerge(d.seen);
   lsSet('mf-off',Object.assign({},d.off||{},lsGet('mf-off',{})));
+  const del=new Set([...CDEL,...(Array.isArray(d.cDel)?d.cDel:[])].map(String)); CDEL.clear(); del.forEach(id=>CDEL.add(id));
+  const have=new Map(cards.map(c=>[String(c.id),c]));
+  for(const c of Array.isArray(d.cards)?d.cards:[]){ if(!c||c.id==null)continue; const id=String(c.id); if(CDEL.has(id))continue;
+    const local=have.get(id); if(!local){ cards.push(c); have.set(id,c); await saveCardDB(c,true); nc++ }
+    else if((+c.syncAt||+c.at||0)>(+local.syncAt||+local.at||0)){ Object.assign(local,c); await saveCardDB(local,true); nc++ }
+  }
+  const gone=cards.filter(c=>CDEL.has(String(c.id))); if(gone.length){ cards=cards.filter(c=>!CDEL.has(String(c.id))); for(const c of gone)if(store.ok)try{await tx('cards','readwrite',s=>s.delete(c.id))}catch(e){} }
+  lsSet('mf-cdel',[...CDEL]); cards.sort((a,b)=>(+b.at||0)-(+a.at||0));
   cache.clear(); refreshWords(); rerenderSub(); renderCards(); renderLib(); renderNames();
   return {nk,nc};
 }
@@ -5554,8 +5562,8 @@ async function syncNow(quiet){
     const subOk=await subsPush(body,g2&&g2.files);
     if(id)await gh('PATCH','/gists/'+id,body); else { const g=await gh('POST','/gists',Object.assign({description:GIST_DESC,public:false},body)); id=g.id }
     lsSet('mf-gist',id); try{localStorage.removeItem('mf-sdirty'); if(iaUp)localStorage.removeItem('mf-iadirty')}catch(e){} subOk(); setTimeout(()=>{ anSync(true).then(r=>{ if(r&&/Recebi [1-9]|baixada|atualizada/.test(r.msg||''))toast('Anki: '+r.msg) }).catch(e=>console.warn('anki sync',e)) },500);
-    const t=new Date(); res.textContent='Sincronizado às '+String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0')+'. Recebi '+r.nk+' palavras de outros aparelhos'+(iaN?' e '+iaN+' análises da IA':'')+(subN?', '+subN+' legendas/análises de legenda':'')+'. As análises da IA e a coleção do Anki também ficam guardadas lá.';
-    if(!quiet&&r.nk)toast('Sincronizado: +'+r.nk+' palavras');
+    const t=new Date(); res.textContent='Sincronizado às '+String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0')+'. Recebi '+r.nk+' palavras de outros aparelhos'+(r.nc?' e '+r.nc+' frases salvas':'')+(iaN?' e '+iaN+' análises da IA':'')+(subN?', '+subN+' legendas/análises de legenda':'')+'. As análises da IA, as frases salvas e a coleção do Anki também ficam guardadas lá.';
+    if(!quiet&&(r.nk||r.nc))toast('Sincronizado: '+[r.nk?'+'+r.nk+' palavras':'',r.nc?'+'+r.nc+' frases salvas':''].filter(Boolean).join(', '));
   }catch(e){ const m=String(e&&e.message||e); res.textContent='Não consegui sincronizar ('+m.slice(0,110)+')'+(/401/.test(m)?' — o token parece errado ou expirou.':/403|404/.test(m)?' — confira se o token tem a permissão "gist".':' — confira a internet.') }
   finally{ SY.busy=false }
 }
@@ -6243,10 +6251,10 @@ function rvWord(w){ const box=w.closest('[data-sent]'); $('#sheet').hidden=true;
 $('#rvBody').addEventListener('click',e=>{ const w=e.target.closest&&e.target.closest('.rw'); if(w)rvWord(w) });
 $('#rvBody').addEventListener('keydown',e=>{ if((e.key==='Enter'||e.key===' ')&&e.target.classList&&e.target.classList.contains('rw')){ e.preventDefault(); rvWord(e.target) } });
 function rvBtn(txt,cls,sub,fn){ const b=document.createElement('button'); b.className='btn'+(cls?' '+cls:''); b.textContent=txt; if(sub){ const s2=document.createElement('small'); s2.textContent=sub; b.append(s2) } b.onclick=fn; return b }
-/* cronômetro: conta desde que a frase aparece e para quando a resposta é mostrada (= quanto tempo levou para lembrar) */
+/* cronômetro: conta desde que a frase aparece até a resposta ser avaliada */
 const rvFmt=ms=>{ const s=Math.max(0,Math.floor(ms/1000)); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0') };
 function rvTimerUpdate(){ const el=document.querySelector('#rv .akb .rvt'); if(!el)return; const b=el.querySelector('b'); if(!b)return;
-  const tx=rvFmt(RV.t0?((RV.tR||Date.now())-RV.t0):0); if(b.textContent!==tx)b.textContent=tx; el.classList.toggle('on',!!RV.tR) }
+  const tx=rvFmt(RV.t0?((RV.tR||Date.now())-RV.t0):0); if(b.textContent!==tx)b.textContent=tx; el.classList.toggle('on',!!RV.t0&&!RV.tR) }
 setInterval(()=>{ if(RV.open&&RV.t0&&!RV.tR&&!document.hidden)rvTimerUpdate() },250);
 document.addEventListener('visibilitychange',()=>{ if(!RV.open||!RV.t0)return; if(document.hidden)RV.tp=Date.now(); else if(RV.tp){ const d=Date.now()-RV.tp; RV.tp=0; RV.t0+=d; if(RV.tR)RV.tR+=d; rvTimerUpdate() } });
 async function rvShow(){
@@ -6263,7 +6271,7 @@ async function rvShow(){
 }
 function rvDraw(c,F,targets,g){
   const b=$('#rvBody'), f=$('#rvFoot'); b.textContent=''; f.textContent='';
-  if(!RV.t0){ RV.t0=Date.now(); RV.tR=0 } if(RV.shown&&!RV.tR)RV.tR=Date.now(); rvTimerUpdate();
+  if(!RV.t0){ RV.t0=Date.now(); RV.tR=0 } rvTimerUpdate();
   const sent=document.createElement('div'); sent.id='rvS'; const useNew=g&&!g.fail&&g.ko; rvMark(sent,useNew?g.ko:F.sent,RV.shown?targets:[],RV.shown&&useNew?g.bad:null); b.append(sent);
   if(useNew){ const au=document.createElement('button'); au.id='rvAu'; au.className='btn'; au.setAttribute('aria-label','Ouvir a frase'); au.innerHTML='<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>'; au.onclick=()=>rvPlay(c.noteId+'|'+c.ord); b.append(au); setTimeout(rvAudioBtn,0) }
   const ORIG=!!(g&&g.orig);
@@ -7462,7 +7470,7 @@ function akRvBar(){
   const ct=document.createElement('div'); ct.className='cts'; const c=anCountsNow(), k=RV.cur&&RV.cur.kind;
   const sp=(v,cls,on)=>{ const s=document.createElement('span'); s.className=cls; s.innerHTML=on?'<u>'+v+'</u>':String(v); return s };
   ct.append(sp(c.new,'n',k==='n'),sp(c.learning,'l',k==='l'),sp(c.review,'r',k==='r')); b.append(ct);
-  if(prefs.anTimer!==false){ const tm=document.createElement('span'); tm.className='rvt'; tm.title='Tempo até mostrar a resposta'; tm.setAttribute('aria-label','Cronômetro da carta'); tm.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 1H9v2h6zm-4 13h2V8h-2zm8.03-6.61 1.42-1.42a10 10 0 0 0-1.41-1.41l-1.42 1.42A8.96 8.96 0 0 0 12 4a9 9 0 1 0 9 9c0-2.12-.74-4.07-1.97-5.61zM12 20a7 7 0 1 1 0-14 7 7 0 0 1 0 14z"/></svg><b>0:00</b>'; b.append(tm); rvTimerUpdate() }
+  if(prefs.anTimer!==false){ const tm=document.createElement('span'); tm.className='rvt'; tm.title='Tempo total para responder'; tm.setAttribute('aria-label','Cronômetro da carta'); tm.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 1H9v2h6zm-4 13h2V8h-2zm8.03-6.61 1.42-1.42a10 10 0 0 0-1.41-1.41l-1.42 1.42A8.96 8.96 0 0 0 12 4a9 9 0 1 0 9 9c0-2.12-.74-4.07-1.97-5.61zM12 20a7 7 0 1 1 0-14 7 7 0 0 1 0 14z"/></svg><b>0:00</b>'; b.append(tm); rvTimerUpdate() }
   const ub=akBtn(AKI.undo,'Desfazer',()=>rvUndo()); ub.disabled=!AKN.undo.length; b.append(ub);
   b.append(akBtn(AKI.edit,'Editar nota',()=>{ if(RV.cur)akRvEdit() }));
   const mb=akBtn(AKI.more,'Mais opções',()=>{ const c2=RV.cur; if(!c2)return; const col=AKN.col, card=col.cards.get(c2.cid), note=card&&col.notes.get(card.nid); const marked=note&&note.tags.some(t=>t.toLowerCase()==='marked');
@@ -7968,7 +7976,7 @@ async function anAutoAdd(force){
       try{ anAddNote(m.id,did,flds,['minerador'],nid) }catch(e){ console.warn('anki add',e); continue }
       cards=cards.filter(k=>k!==c); CDEL.add(String(c.id)); if(store.ok){ try{ await tx('cards','readwrite',s=>s.delete(c.id)) }catch(e){} } n++ }
   } finally{ anAutoBusy=false;
-    if(n){ lsSet('mf-cdel',[...CDEL]); syncDirty(); renderCards(); anCountsDirty(); toast(n===1?'Frase enviada para o Anki do app':n+' frases enviadas para o Anki do app') } }
+    if(n){ lsSet('mf-cdel',[...CDEL]); syncDirty(); syncSoon(5000); renderCards(); anCountsDirty(); toast(n===1?'Frase enviada para o Anki do app':n+' frases enviadas para o Anki do app') } }
 }
 setInterval(()=>{ if(AKN.col&&cards.length)anAutoAddSoon() },30000);
 /* fotos do cartão em telas que mostram o HTML do campo (editor, navegador): troca o nome do arquivo pela mídia guardada */
