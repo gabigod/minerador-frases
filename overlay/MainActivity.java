@@ -59,6 +59,8 @@ public class MainActivity extends BridgeActivity {
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         View content = findViewById(android.R.id.content);
         if (content == null) return;
+        // Android 15+ draws the status bar over the app; paint its underlying inset area black.
+        content.setBackgroundColor(Color.BLACK);
         final int baseLeft = content.getPaddingLeft();
         final int baseTop = content.getPaddingTop();
         final int baseRight = content.getPaddingRight();
