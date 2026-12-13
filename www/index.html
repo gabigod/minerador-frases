@@ -903,6 +903,8 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
           <input class="inp" id="syTok" type="password" placeholder="Token do GitHub (permissão gist)" autocomplete="off" spellcheck="false" aria-label="Token do GitHub">
           <div class="row"><button class="btn pri" id="syNow">Sincronizar agora</button><label class="note" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="syAuto"> automático</label></div>
           <div class="note" id="syRes">Junta palavras conhecidas, nomes, traduções e explicações da IA e onde você parou entre os aparelhos que usam o mesmo token. O Anki sincroniza pelo botão de sincronizar da tela do Anki.</div>
+          <h3>Frases salvas e Anki</h3>
+          <label class="chk"><input type="checkbox" id="ankiAutoSend"><span>Enviar frases automaticamente para o Anki ao salvar. Desative para manter em Salvas e sincronizar (com o mesmo token nos dois aparelhos); depois toque em “Enviar para o Anki agora” no dispositivo de revisão.</span></label>
           <h3>Cores das palavras</h3>
           <div class="row"><button class="btn" id="akRef">Atualizar as cores</button><button class="btn" id="akOpenAnki">Abrir o Anki</button></div>
           <div class="note" id="akLem"></div>
@@ -3808,6 +3810,7 @@ async function makeCard(idxs,voice){
   const card={id:Date.now()+'-'+Math.random().toString(36).slice(2,6),sentence:text,words,start:Math.max(0,st),end:Math.max(0,en),video:videoName,shot:voice?null:await shotAt(st,en),at:Date.now()};
   if(voice)card.aiVoice=true;
   else if($('#expAudio').checked){ const au=await captureClip(card.start,card.end,cs.map(c=>[Math.max(0,c.s+off/1000),Math.max(0,c.e+off/1000)])); if(au)card.audio=au }
+  if(prefs.anAuto===false)card.deferAnki=true;
   cards.unshift(card);
   await saveCardDB(card);
   renderCards(); queueNotes(card,Math.min(...idxs),Math.max(...idxs)); if(voice)ccVoiceSoon(); return card;
@@ -3914,8 +3917,9 @@ $('#ccMake').onclick=async()=>{
   const surf=toks.find(t=>keyOf(t)===w)||toks.find(t=>stem&&t.startsWith(stem))||w;
   const defs=$('#ccDef').value, first=(defs.split('\n')[0]||'').replace(/^∙\s*/,'').slice(0,80);
   const card={id:Date.now()+'-'+Math.random().toString(36).slice(2,6),sentence:sent,words:[{word:w,surface:surf,meaning:first,definition:''}],defsCustom:defs,notes:$('#ccNotes').value.trim(),aiGen:true,start:null,end:null,video:'',shot:null,at:Date.now()};
+  if(prefs.anAuto===false)card.deferAnki=true;
   if(!card.notes)delete card.notes;
-  cards.unshift(card); await saveCardDB(card); renderCards(); toast('Cartão criado. Ele espera em Salvas até gravar o áudio (em lote, junto com as outras).',3500); closeCC(); ccVoiceSoon();
+  cards.unshift(card); await saveCardDB(card); renderCards(); toast('Cartão criado. Ele espera em Salvas até gravar o áudio (em lote, junto com as outras).'+(prefs.anAuto===false?' Depois, sincronize e envie ao Anki no dispositivo de revisão.':''),4000); closeCC(); ccVoiceSoon();
 };
 /* áudio das frases da IA em lote: espera juntar algumas (ou o envio para o Anki) e grava até 8 num pedido só */
 const blobB64=b=>new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(String(r.result).split(',')[1]||''); r.onerror=rej; r.readAsDataURL(b) });
@@ -3963,12 +3967,18 @@ async function saveCard(voice){
   const x=sheetCtx; if(!x||x.cueIdx<0){closeSheet();return}
   if(voice===true&&!aiKeys().length){ toast('Coloque uma chave do Google em Ajustes › IA para usar a voz da IA'); return }
   const c=await makeCard([x.cueIdx],voice===true);
-  toast((c&&!c.words.length?'Salva (sem palavras desconhecidas)':'Frase salva')+(voice===true?'. Fica em Salvas até a IA gravar o áudio, junto com outras frases.':'')); closeSheet();
+  toast((c&&!c.words.length?'Salva (sem palavras desconhecidas)':'Frase salva')+(prefs.anAuto===false?'. Fica em Salvas para sincronizar e enviar ao Anki no dispositivo de revisão.':voice===true?'. Fica em Salvas até a IA gravar o áudio.':''),3500); closeSheet();
 }
 const openCards=new Set();
 function renderCards(){
   const box=$('#cards'); box.textContent='';
-  $('#cardsNote').textContent=AKN&&AKN.col&&prefs.anAuto!==false?(cards.length?((n=>n?n+(n>1?' frases da IA esperando o áudio. Toque em “Enviar para o Anki agora” para gravar todas de uma vez (até 8 por pedido, gasta menos cota); com 8 juntas o app grava sozinho.':' frase da IA esperando o áudio. Toque em “Enviar para o Anki agora” para gravar (junte várias para gastar menos cota); com 8 juntas o app grava sozinho.'):cards.length+(cards.length>1?' frases esperando':' frase esperando')+' a explicação da IA; depois vão sozinhas para o Anki do app.')(cards.filter(c=>(c.aiGen||c.aiVoice)&&!c.audio).length)):'As frases que você salvar vão sozinhas para o Anki do app (baralho “'+(($('#deckName').value||'Default').trim())+'”).'):cards.length?cards.length+(cards.length>1?' frases salvas esperando':' frase salva esperando')+(AKN&&AKN.col?'.':' a sua coleção: importe o Anki no menu Anki e elas vão para lá.'):'Nenhuma frase salva ainda. Toque numa palavra e escolha "Salvar frase", ou selecione frases na lista e toque em "Criar".';
+  const aiNoAudio=cards.filter(c=>(c.aiGen||c.aiVoice)&&!c.audio).length;
+  let cardsMsg='';
+  if(!cards.length)cardsMsg='Nenhuma frase salva ainda. Toque numa palavra e escolha "Salvar frase", ou selecione frases na lista e toque em "Criar".';
+  else if(prefs.anAuto===false)cardsMsg=cards.length+(cards.length>1?' frases ficam':' frase fica')+' em Salvas para sincronizar. No dispositivo de revisão, toque em “Enviar para o Anki agora”.'+(aiNoAudio?' '+aiNoAudio+(aiNoAudio>1?' frases da IA ainda precisam do áudio; o botão também tenta gravá-lo.':' frase da IA ainda precisa do áudio; o botão também tenta gravá-lo.'):'');
+  else if(AKN&&AKN.col)cardsMsg=aiNoAudio?aiNoAudio+(aiNoAudio>1?' frases da IA esperando o áudio. Toque em “Enviar para o Anki agora” para gravar todas de uma vez (até 8 por pedido); com 8 juntas o app grava sozinho.':' frase da IA esperando o áudio. Toque em “Enviar para o Anki agora” para gravar; com 8 juntas o app grava sozinho.'):'As frases que você salvar vão sozinhas para o Anki do app (baralho “'+(($('#deckName').value||'Default').trim())+'”).';
+  else cardsMsg=cards.length+(cards.length>1?' frases salvas esperando':' frase salva esperando')+' a sua coleção: importe o Anki no menu Anki e elas vão para lá.';
+  $('#cardsNote').textContent=cardsMsg;
   cards.forEach(c=>{
     const d=document.createElement('div'); d.className='card';
     if(c.shot){const im=document.createElement('img');im.src=c.shot;im.alt='';d.append(im)}
@@ -4691,10 +4701,10 @@ async function audioSegs(f,from){ const h=new Uint8Array(await f.slice(0,12).arr
 /* modelos que recusam o ajuste de “pensar” (lembrado entre aberturas do app) */
 const THINKNO=new Set(lsGet('mf-thinkno',[]));
 async function aiNative(role,body,est){
-  const t0=Date.now(), captionRole=role==='ouvir'||role==='ouvir2', failedNow=new Set(), failedModels=new Set(); let last=null, tries=0;
+  const t0=Date.now(), captionRole=role==='ouvir'||role==='ouvir2', failedNow=new Set(); let last=null, tries=0;
   for(;;){ let cands=await roleCands(role), fastRetry=false; if(!cands.length)throw last||new Error('nenhum modelo disponível nas suas chaves');
-    if(captionRole&&(failedNow.size||failedModels.size)){ fastRetry=true; const fresh=cands.filter(c=>!failedNow.has(c.k+'|'+c.m)&&!failedModels.has(c.m)); if(fresh.length)cands=fresh; else if(failedModels.size){ const otherKeys=cands.filter(c=>!failedNow.has(c.k+'|'+c.m)); if(otherKeys.length)cands=otherKeys; else throw last||new Error('os modelos e chaves tentados estão ocupados; vou continuar de onde parei quando você tentar de novo') } else failedNow.clear() }
-    const {c:pk,w}=qPick(cands,est,captionRole); if(!pk||w===Infinity)throw last||new Error('a cota grátis de hoje acabou em todas as chaves');
+    if(captionRole&&failedNow.size){ fastRetry=true; const fresh=cands.filter(c=>!failedNow.has(c.k+'|'+c.m)); if(fresh.length)cands=fresh; else failedNow.clear() }
+    const {c:pk,w}=qPick(cands,est); if(!pk||w===Infinity)throw last||new Error('a cota grátis de hoje acabou em todas as chaves');
     if(w>0){ if(captionRole&&fastRetry){ /* após erro na legenda, ignora o cooldown e tenta já */ }
       else { if(Date.now()-t0+w>240000)throw last||new Error('limite por minuto'); ailWait(role,Math.min(w,15000),'limite por minuto'); await sleep(Math.min(w,15000)); continue } }
     if(++tries>8)throw last||new Error('a IA não respondeu');
@@ -4707,7 +4717,7 @@ async function aiNative(role,body,est){
       if(/API key not valid|API_KEY_INVALID|not been used|has been disabled/i.test(em)||/HTTP 401/.test(em)){ BADKEYS.add(pk.k); continue }
       if(/HTTP 400/.test(em)&&thk&&!THINKNO.has(pk.m)&&!/API key|API_KEY/i.test(em)){ THINKNO.add(pk.m); lsSet('mf-thinkno',[...THINKNO]); ailNote(mName(pk.m)+' não aceitou o ajuste de “pensar”: tentando sem ele'); continue }
       if(/HTTP (400|403|404)/.test(em)&&/model|not found|not supported|permission/i.test(em)){ DROP.add(pk.k+'|'+pk.m); continue }
-      if(/HTTP (429|5\d\d)/.test(em)){ qFail(pk,em); if(captionRole){ failedNow.add(pk.k+'|'+pk.m); if(/HTTP 5\d\d/.test(em))failedModels.add(pk.m) } continue }
+      if(/HTTP (429|5\d\d)/.test(em)){ qFail(pk,em); if(captionRole)failedNow.add(pk.k+'|'+pk.m); continue }
       throw e } }
 }
 const ASRP='Transcribe the Korean speech in this audio clip from a movie or drama, as subtitles.\nReply ONLY with a JSON array: [{"s":start,"e":end,"t":"Korean text"}]\n- s and e are seconds from the start of THIS clip, with one decimal.\n- One subtitle per spoken line (at most two short sentences, about 40 characters).\n- Write exactly what is said, in Korean (Hangul). No translation, no speaker names, no descriptions of sounds or music.\n- Most clips do contain speech, often quiet or with music/noise over it: listen carefully and transcribe it anyway.\n- Reply [] ONLY if the whole clip truly has no speech at all.';
@@ -5509,7 +5519,7 @@ $('#bakIn').onchange=async e=>{ const f=e.target.files&&e.target.files[0]; e.tar
     const pos=lsGet('mf-pos',{}); for(const [k,v] of Object.entries(d.pos||{})){ if(!pos[k]||(v&&v.at>pos[k].at))pos[k]=v } lsSet('mf-pos',pos); seenMerge(d.seen);
     lsSet('mf-off',Object.assign(lsGet('mf-off',{}),d.off||{}));
     if(d.deck){ const dk=d.deck==='Minerador de Frases'?'Default':d.deck; lsSet('mf-deck',dk); $('#deckName').value=dk }
-    if(d.prefs){ const key=prefs.olKey, gk=prefs.gKeys; Object.assign(prefs,d.prefs); if(key)prefs.olKey=key; if(gk)prefs.gKeys=gk; lsSet('mf-prefs',prefs); applyPrefs(); syncAiMode(); fillPrompts() }
+    if(d.prefs){ const key=prefs.olKey, gk=prefs.gKeys; Object.assign(prefs,d.prefs); if(key)prefs.olKey=key; if(gk)prefs.gKeys=gk; lsSet('mf-prefs',prefs); applyPrefs(); $('#ankiAutoSend').checked=prefs.anAuto!==false; syncAiMode(); fillPrompts() }
     refreshWords(); renderCards(); renderLib();
     $('#bakRes').textContent='Cópia importada: '+(known.size-k0).toLocaleString('pt-BR')+' palavras novas, '+nc+' cartões novos, as traduções da IA e as estatísticas. Se a chave da IA ainda não estiver aqui, cole de novo em "IA (online)".';
   }catch(er){ $('#bakRes').textContent='Não consegui importar: '+String(er&&er.message||er).slice(0,100) }
@@ -5585,6 +5595,13 @@ $('#syTok').value=prefs.syTok||''; $('#syAuto').checked=prefs.syAuto!==false;
 $('#syTok').oninput=e=>{ prefs.syTok=e.target.value.trim(); lsSet('mf-prefs',prefs); lsSet('mf-gist','') };
 $('#syAuto').onchange=e=>{ prefs.syAuto=e.target.checked; lsSet('mf-prefs',prefs) };
 $('#syNow').onclick=()=>syncNow(false);
+$('#ankiAutoSend').checked=prefs.anAuto!==false;
+$('#ankiAutoSend').onchange=async e=>{
+  const enabled=e.target.checked; prefs.anAuto=enabled; lsSet('mf-prefs',prefs);
+  await Promise.all(cards.map(async c=>{ if(!c||!c.sentence)return; if(enabled)delete c.deferAnki; else c.deferAnki=true; await saveCardDB(c) }));
+  renderCards(); if(enabled)anAutoAddSoon();
+  toast(enabled?'As frases salvas voltarão a ser enviadas automaticamente':'As frases ficam em Salvas para sincronizar; envie ao Anki no outro aparelho',3500);
+};
 setTimeout(()=>{ if(prefs.syAuto!==false)syncNow(true) },4000);
 setInterval(()=>{ if(prefs.syAuto!==false&&(lsGet('mf-sdirty',null)||lsGet('mf-an-dirty',null)))syncNow(true) },5*60*1000);
 document.addEventListener('visibilitychange',()=>{ if(document.hidden&&prefs.syAuto!==false&&(lsGet('mf-sdirty',null)||lsGet('mf-an-dirty',null)))syncNow(true) });
@@ -5964,16 +5981,13 @@ function qState(k,m){ const id=akHash(k)+'|'+m, d=ptDay(); let s=QS[id];
   if(!s){ const p=lsGet('mf-q',{})[id]; s=QS[id]={t:[],tok:[],day:d,n:0,full:0,until:0,c429:0,m}; if(p&&p.day===d){ s.n=p.n||0; s.full=p.full||0 } }
   if(s.day!==d){ s.day=d; s.n=0; s.full=0; s.c429=0 } return s }
 const MBUSY={};
-function qWait(s,lim,est,ignoreModelBusy){ const now=Date.now(); s.t=s.t.filter(x=>now-x<60000); s.tok=s.tok.filter(x=>now-x[0]<60000);
-  if(s.full||s.n>=lim.rpd)return Infinity; let w=Math.max(0,s.until-now); const mb=MBUSY[s.m]; if(!ignoreModelBusy&&mb&&mb.until>now)w=Math.max(w,mb.until-now); const rpm=Math.max(1,Math.floor(lim.rpm*0.8));
+function qWait(s,lim,est){ const now=Date.now(); s.t=s.t.filter(x=>now-x<60000); s.tok=s.tok.filter(x=>now-x[0]<60000);
+  if(s.full||s.n>=lim.rpd)return Infinity; let w=Math.max(0,s.until-now); const mb=MBUSY[s.m]; if(mb&&mb.until>now)w=Math.max(w,mb.until-now); const rpm=Math.max(1,Math.floor(lim.rpm*0.8));
   if(s.t.length>=rpm)w=Math.max(w,60000-(now-s.t[s.t.length-rpm])+100);
   const used=s.tok.reduce((a,x)=>a+x[1],0); if(s.tok.length&&used+(est||0)>lim.tpm*0.85)w=Math.max(w,60000-(now-s.tok[0][0])+100);
   return w }
-function qPick(cands,est,captionRole){ let best=null, bw=Infinity, pickM=null, pick=null, pn=Infinity, ignoreBusy=false;
-  if(captionRole){ const now=Date.now(), other=cands.filter(c=>!(MBUSY[c.m]&&MBUSY[c.m].until>now));
-    if(other.length){ const usable=other.filter(c=>qWait(qState(c.k,c.m),qLim(c.m),est)!==Infinity); if(usable.length)cands=usable; else ignoreBusy=true }
-    else ignoreBusy=true }
-  for(const c of cands){ const s=qState(c.k,c.m), w=qWait(s,qLim(c.m),est,ignoreBusy);
+function qPick(cands,est){ let best=null, bw=Infinity, pickM=null, pick=null, pn=Infinity;
+  for(const c of cands){ const s=qState(c.k,c.m), w=qWait(s,qLim(c.m),est);
     if(w===0){ if(pickM===null)pickM=c.m; if(c.m===pickM&&s.n<pn){ pn=s.n; pick=c } }
     else if(w<bw){ bw=w; best=c } }
   return pick?{c:pick,w:0}:{c:best,w:bw} }
@@ -5990,7 +6004,7 @@ function qFail(c,em){ const s=qState(c.k,c.m);
   if(/HTTP 429/.test(em)){ const k=q429Kind(em,c.m), rd=+((/retry in ([\d.]+)\s*s/i.exec(em)||/retryDelay"?\s*:\s*"?([\d.]+)s/i.exec(em)||[])[1]||0);
     if(k==='day'||(k===''&&++s.c429>=2)){ s.full=1; s.c429=0; try{ ailNote('Cota do dia acabou: '+mName(c.m)+' na chave '+keyNo(c.k)+'. Ele só volta a ser usado quando a cota zerar.') }catch(e){} }
     else s.until=Date.now()+Math.max(30000,Math.min(120000,rd*1000+1000)) }
-  else if(/HTTP 5\d\d/.test(em)){ if(/HTTP 599/.test(em)){ const sl=lsGet('mf-aislow',{}); sl[c.m]=Date.now()+6*3600e3; lsSet('mf-aislow',sl) } const mb=MBUSY[c.m]=MBUSY[c.m]||{n:0,until:0}; mb.n++; const wait=[30,90,300,900][Math.min(3,mb.n-1)]*1000; mb.until=Date.now()+wait; try{ ailNote(mName(c.m)+(/HTTP 599/.test(em)?' demorou demais para responder':' está com o servidor do Google ocupado')+': a legenda prioriza outro modelo; se não houver outro, tenta outra chave sem esperar o cooldown do servidor.') }catch(e){} }
+  else if(/HTTP 5\d\d/.test(em)){ if(/HTTP 599/.test(em)){ const sl=lsGet('mf-aislow',{}); sl[c.m]=Date.now()+6*3600e3; lsSet('mf-aislow',sl) } const mb=MBUSY[c.m]=MBUSY[c.m]||{n:0,until:0}; mb.n++; const wait=[30,90,300,900][Math.min(3,mb.n-1)]*1000; mb.until=Date.now()+wait; try{ ailNote(mName(c.m)+(/HTTP 599/.test(em)?' demorou demais para responder':' está com o servidor do Google ocupado')+': fica de lado por '+(wait>=60000?Math.round(wait/60000)+' min':wait/1000+' s')+' e o app usa outro modelo.') }catch(e){} }
   else s.until=Date.now()+20000; qSave() }
 const ROLES={
   manual:['gemini-3.6-flash','gemini-3-flash','gemini-2.5-flash','gemini-3.5-flash-lite','gemini-3.8-flash','gemini-3.1-flash-lite','gemma-4-31b'],
@@ -7982,7 +7996,7 @@ async function anAutoAdd(force){
   if(anAutoBusy||!AKN.col||V2.hold||(prefs.anAuto===false&&!force))return; anAutoBusy=true; let n=0;
   try{
     /* frase da IA (criador de cartões ou voz da IA) só vai para o Anki com o áudio pronto; até lá fica em Salvas */
-    const ready=cards.filter(c=>c&&c.sentence&&!c.notesBusy&&!c.audioBusy&&!((c.aiGen||c.aiVoice)&&!c.audio)).slice().reverse();
+    const ready=cards.filter(c=>c&&c.sentence&&(force||!c.deferAnki)&&!c.notesBusy&&!c.audioBusy&&!((c.aiGen||c.aiVoice)&&!c.audio)).slice().reverse();
     if(!ready.length)return;
     const m=anMinModel(), names=m.flds.map(f=>f.name);
     let deck=($('#deckName').value||'Default').trim()||'Default'; if(deck==='Minerador de Frases')deck='Default'; let did=(anDeckByName(deck)||{}).id; if(!did&&deck.toLowerCase()==='default'&&AKN.col.decks.get(1))did=1; if(!did)did=anDeckCreate(deck);
