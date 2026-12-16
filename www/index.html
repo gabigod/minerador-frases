@@ -883,6 +883,8 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
       <div class="pane" id="p5">
         <div class="box">
           <div class="note">Tudo o que o app está pedindo para a IA, ao vivo: qual tarefa, qual modelo, qual chave e quanto demorou.</div>
+          <div class="row"><button class="btn pri" id="ailCopy">Copiar relatório para análise</button></div>
+          <div class="note">O relatório inclui modelos, tarefas e erros recentes. Não inclui frases reconhecidas, áudio nem suas chaves da IA.</div>
           <div id="ailNow"></div>
           <div id="ailList" role="log" aria-live="polite"></div>
         </div>
@@ -6070,6 +6072,31 @@ function ailDraw(){ if(pane!==5)return; const now=Date.now(), box=$('#ailNow'), 
     top.append(ic,t,tm); r.append(top);
     const sub=document.createElement('div'); sub.className='as'; sub.textContent=[e.m?mName(e.m):'',e.k?'chave '+e.k:'',e.info,e.msg?'— '+e.msg:''].filter(Boolean).join(' · '); r.append(sub); list.append(r) }
   if(run.length||Object.keys(AILW).length)setTimeout(()=>ailRender(),1000) }
+function ailReport(){
+  const events=AIL.slice().reverse(), counts=new Map(), errors=events.filter(e=>e.st==='err'), notes=events.filter(e=>e.st==='note');
+  for(const e of events){ const task=ROLEN[e.role]||e.role, model=e.m||'aviso'; const k=task+' | '+model; const c=counts.get(k)||{ok:0,err:0,run:0,note:0}; c[e.st]=(c[e.st]||0)+1; counts.set(k,c) }
+  const lines=['Relatório técnico da atividade da IA','Gerado em: '+new Date().toLocaleString('pt-BR'),'Versão do app: '+(NATVER||'não identificada')+' · build '+APPVER,'Registros recentes mantidos pelo app: '+events.length+' (máximo 150)','','Resumo por tarefa e modelo:'];
+  if(counts.size)for(const [k,c] of counts)lines.push('- '+k+': '+c.ok+' sucesso(s), '+c.err+' erro(s), '+c.run+' em andamento, '+c.note+' aviso(s)'); else lines.push('- Sem atividade registrada desde que o app foi aberto.');
+  const running=events.filter(e=>e.st==='run').length, waits=Object.keys(AILW).filter(r=>AILW[r].until>Date.now()).map(r=>(ROLEN[r]||r)+' ('+Math.ceil((AILW[r].until-Date.now())/1000)+' s: '+AILW[r].why+')');
+  lines.push('','Estado atual: '+running+' pedido(s) em andamento'+(waits.length?'; aguardando: '+waits.join('; '):''));
+  lines.push('','Falhas recentes:');
+  if(errors.length)for(const e of errors.slice(-60)){ const task=ROLEN[e.role]||e.role, detail=[e.m||'',e.k?'chave '+e.k:'',((e.ms||0)/1000).toFixed(1)+' s',e.msg||''].filter(Boolean).join(' · '); lines.push('- '+new Date(e.t0).toLocaleString('pt-BR')+' · '+task+' · '+detail) } else lines.push('- Nenhuma falha registrada.');
+  if(notes.length){ lines.push('','Avisos recentes:'); for(const e of notes.slice(-30))lines.push('- '+new Date(e.t0).toLocaleString('pt-BR')+' · '+String(e.info||'').replace(/\s+/g,' ').slice(0,180)) }
+  let report=lines.join('\n'); for(const k of aiKeys())if(k)report=report.split(k).join('[CHAVE OCULTADA]'); return report
+}
+async function ailCopyReport(){
+  const report=ailReport();
+  try{ if(navigator.clipboard&&navigator.clipboard.writeText){ await navigator.clipboard.writeText(report); toast('Relatório da IA copiado. Cole aqui na conversa.'); return } }catch(e){}
+  const ta=document.createElement('textarea'); ta.value=report; ta.readOnly=true; ta.setAttribute('aria-label','Relatório técnico da IA'); ta.style.cssText='position:fixed;left:-10000px;top:0;width:1px;height:1px;opacity:0'; document.body.append(ta); ta.focus(); ta.select();
+  let copied=false; try{ copied=document.execCommand('copy') }catch(e){} ta.remove();
+  if(copied){ toast('Relatório da IA copiado. Cole aqui na conversa.'); return }
+  const d=document.createElement('div'); d.className='pop'; d.style.cssText='left:16px;right:16px;top:70px;z-index:80;max-width:560px;margin:0 auto';
+  const title=document.createElement('b'); title.textContent='Copie o relatório da IA';
+  const note=document.createElement('div'); note.className='note'; note.textContent='O texto já está selecionado. Use Copiar e depois cole aqui na conversa.';
+  const box=document.createElement('textarea'); box.readOnly=true; box.value=report; box.style.cssText='width:100%;height:45vh;box-sizing:border-box;background:#080b12;color:inherit;border:1px solid var(--line);border-radius:8px;padding:8px;font:12px monospace';
+  const row=document.createElement('div'); row.className='rw'; const cp=document.createElement('button'); cp.className='btn pri'; cp.textContent='Selecionar tudo'; cp.onclick=()=>{ box.focus(); box.select() }; const close=document.createElement('button'); close.className='btn'; close.textContent='Fechar'; close.onclick=()=>d.remove(); row.append(cp,close); d.append(title,note,box,row); document.body.append(d); box.focus(); box.select()
+}
+$('#ailCopy').onclick=ailCopyReport;
 async function aiChat(body,c,role){
   if(role===true)role='pesado'; else if(!role)role='frases';
   const est=Math.ceil(JSON.stringify(body.messages||'').length/1.5)+Math.min(body.max_tokens||1000,3000);
