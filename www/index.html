@@ -851,14 +851,15 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
             <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>
           </button>
           <div class="lsb" id="bodyS">
-            <div class="row"><button class="btn pri" id="subAdd">Adicionar legendas</button><button class="btn" id="asrBtn">Criar legenda com IA</button><button class="btn" id="asrAud">Legenda de um áudio</button></div>
+            <div class="row"><button class="btn pri" id="subAdd">Adicionar legendas</button><button class="btn" id="asrBtn">Criar legenda com IA</button><button class="btn" id="asrAud">Legenda de um áudio</button><button class="btn" id="asrEn">Legenda em inglês (opcional)</button></div>
             <input type="file" id="asrIn" accept="audio/*,.mp3,.m4a,.aac" hidden>
+            <input type="file" id="asrEnIn" accept=".srt,.vtt,.ass,.ssa,text/plain" hidden>
             <input class="inp" id="asrNm" placeholder="Nomes dos personagens (opcional): 강재희, 윤이준…" autocomplete="off" spellcheck="false" aria-label="Nomes dos personagens para a legenda da IA" style="margin-top:8px">
             <div class="note" id="asrSt" hidden></div>
             <input type="file" id="subIn" multiple accept=".srt,.vtt,.ass,.ssa,text/plain" hidden>
             <div class="lbar" id="subBar" hidden><input class="inp" id="subQ" placeholder="Procurar legenda ou pasta…" autocomplete="off" aria-label="Procurar legenda ou pasta"></div>
             <div id="subList"></div>
-            <details class="how"><summary>Como funciona</summary><div class="note">As legendas ficam separadas em “Não analisadas” e “Analisadas pela IA”. Toque numa legenda para a IA analisar: as traduções ficam prontas para usar offline. As legendas tiradas de dentro dos vídeos (🎬) entram aqui sozinhas. As legendas que o app acha no celular ficam em “Legendas no celular”: toque numa para guardar e analisar. “Criar legenda com IA” ouve o vídeo aberto (ou o áudio MP3 que você adicionou) e escreve a legenda em coreano. “Legenda de um áudio” faz o mesmo a partir de um arquivo MP3, M4A ou AAC; se um vídeo estiver aberto, a legenda fica ligada a ele.</div></details>
+            <details class="how"><summary>Como funciona</summary><div class="note">As legendas ficam separadas em “Não analisadas” e “Analisadas pela IA”. Toque numa legenda para a IA analisar: as traduções ficam prontas para usar offline. As legendas tiradas de dentro dos vídeos (🎬) entram aqui sozinhas. As legendas que o app acha no celular ficam em “Legendas no celular”: toque numa para guardar e analisar. “Criar legenda com IA” ouve o vídeo aberto (ou o áudio MP3 que você adicionou) e escreve a legenda em coreano. “Legenda de um áudio” faz o mesmo a partir de um arquivo MP3, M4A ou AAC; se um vídeo estiver aberto, a legenda fica ligada a ele. Se houver uma faixa de legendas em inglês dentro do vídeo, ou uma legenda externa correspondente, a IA usa o texto e os tempos como contexto para conferir palavras e trechos sem fala. Também pode escolher manualmente uma legenda em inglês; ela ajuda a reconhecer, mas a IA só acrescenta falas que conseguir ouvir.</div></details>
           </div>
         </section>
       </div></div>
@@ -4463,17 +4464,22 @@ function subTrackInfo(t){
   let ex=rest; if(t.hi&&!/sdh|(^|\s)cc($|\s)|hearing|surd/i.test(ex))ex=(ex?ex+' ':'')+'SDH'; if(t.forced&&!/forced|for[cç]ad/i.test(ex))ex=(ex?ex+' ':'')+'forçada';
   const tg=/^(und|mul|zxx|qaa|mis|)$/.test(tagL)?'':tagL.toUpperCase();
   return {k:L?L.k:'',label:(nmL||tg||'Idioma desconhecido')+(ex?' · '+ex:'')} }
-let vidTracks=[], subTok=0;
+let vidTracks=[], subTok=0; const VIDSUBCACHE=new Map();
+async function readVideoTracks(f,progress,stop){
+  const key=String(f&&(f.path||f.webkitRelativePath||f.name)||'')+'|'+String(f&&f.size||0); if(VIDSUBCACHE.has(key))return VIDSUBCACHE.get(key);
+  const job=(async()=>{ const h=new Uint8Array(await f.slice(0,4).arrayBuffer()), isMkv=h[0]===0x1A&&h[1]===0x45&&h[2]===0xDF&&h[3]===0xA3;
+    let tr=isMkv?await mkvSubs(f,progress,stop):await mp4Subs(f); if(stop&&stop())throw new Error('leitura cancelada'); tr=(tr||[]).filter(t=>t.cues.length);
+    for(const t of tr){ t.cues.sort((a,b)=>a.s-b.s); t.cues.forEach((c,i)=>{ if(c.e==null||c.e<=c.s)c.e=Math.min(c.s+4,(t.cues[i+1]||{s:1e9}).s) }); const r=subTrackInfo(t); t.lk=r.k; t.label=r.label }
+    const labs=tr.map(t=>t.label); tr.forEach((t,i)=>{ if(labs.filter(x=>x===labs[i]).length>1)t.label=labs[i]+' · faixa '+(i+1) }); return tr })();
+  VIDSUBCACHE.set(key,job); while(VIDSUBCACHE.size>3)VIDSUBCACHE.delete(VIDSUBCACHE.keys().next().value);
+  try{return await job}catch(e){ VIDSUBCACHE.delete(key); throw e }
+}
 async function videoSubs(f,tok){
   try{
     const tIni=performance.now(), tmS=()=>{ const s=(performance.now()-tIni)/1000; return s>=0.3?' ('+s.toFixed(1).replace('.',',')+' s)':'' };
-    const h=new Uint8Array(await f.slice(0,4).arrayBuffer()); const isMkv=h[0]===0x1A&&h[1]===0x45&&h[2]===0xDF&&h[3]===0xA3;
     toast('Procurando legendas no vídeo…');
-    let tr=isMkv?await mkvSubs(f,p=>{if(tok===subTok)toast('Lendo legendas do vídeo… '+p+'%')},()=>tok!==subTok):await mp4Subs(f);
-    if(tok!==subTok)return; tr=(tr||[]).filter(t=>t.cues.length);
-    for(const t of tr){ t.cues.sort((a,b)=>a.s-b.s); t.cues.forEach((c,i)=>{ if(c.e==null||c.e<=c.s)c.e=Math.min(c.s+4,(t.cues[i+1]||{s:1e9}).s) }) }
-    for(const t of tr){ const r=subTrackInfo(t); t.lk=r.k; t.label=r.label }
-    const labs=tr.map(t=>t.label); tr.forEach((t,i)=>{ if(labs.filter(x=>x===labs[i]).length>1)t.label=labs[i]+' · faixa '+(i+1) });
+    let tr=await readVideoTracks(f,p=>{if(tok===subTok)toast('Lendo legendas do vídeo… '+p+'%')},()=>tok!==subTok);
+    if(tok!==subTok)return;
     vidTracks=tr; const sel=$('#trkSel'); sel.textContent='';
     tr.forEach((t,i)=>{ const o=document.createElement('option'); o.value=i; o.textContent=(t.label+' ('+t.cues.length+' falas)'); sel.append(o) });
     $('#trkRow').hidden=!tr.length;
@@ -4745,9 +4751,15 @@ async function asrWav(seg){
   const R=16000, n=Math.max(1,Math.ceil(buf.duration*R)), oc=new OfflineAudioContext(1,n,R), src=oc.createBufferSource(); src.buffer=buf; src.connect(oc.destination); src.start();
   const out=(await oc.startRendering()).getChannelData(0), pcm=new Int16Array(out.length); for(let i=0;i<out.length;i++){ const x=Math.max(-1,Math.min(1,out[i])); pcm[i]=x<0?x*32768:x*32767 }
   const bytes=new Uint8Array(await ttsWav(pcm,R).arrayBuffer()); return Object.assign({},seg,{mime:'audio/wav',bytes}) }
+function asrEnglishWindow(ref,seg){
+  if(!ref||!Array.isArray(ref.cues))return []; const lo=seg.t0-4, hi=seg.t0+ASR_SEG+ASR_OV+4;
+  return ref.cues.filter(c=>c&&c.t&&c.s<=hi&&(c.e==null?c.s+5:c.e)>=lo).slice(0,24).map(c=>({s:Math.max(0,c.s-seg.t0),e:Math.max(0,(c.e||c.s+4)-seg.t0),t:String(c.t).replace(/\s+/g,' ').slice(0,180)}))
+}
 async function asrSeg(seg,ctx){
   let prompt=ASRP; if(ctx&&ctx.names)prompt+='\n- Character names that may appear (spell them exactly like this): '+ctx.names+'.';
   if(ctx&&ctx.prev&&ctx.prev.length)prompt+='\n- The lines right before this clip were (context only, do not repeat them): '+ctx.prev.join(' / ');
+  const enCtx=ctx&&ctx.english||[];
+  if(enCtx.length)prompt+='\n- English subtitle reference for this same time range (times are seconds relative to this audio clip; some English cues may paraphrase, combine lines, or be mistimed):\n'+enCtx.map(c=>'['+c.s.toFixed(1)+'-'+c.e.toFixed(1)+'] '+c.t).join('\n')+'\nUse this only as a meaning and timing clue while listening to the audio. Correct similar-sounding Korean words only when the sound supports the correction. If an English cue suggests dialogue missing from your draft, listen again and add it only if speech is actually audible in the audio. Never translate the English into Korean, never copy it as a transcript, and return [] if the audio truly has no speech.';
   /* áudio com mais de 2 canais (5.1) ou formato estranho: o app decodifica e manda como WAV mono 16 kHz */
   const odd=seg.ai&&(seg.ai.raw===0||seg.ai.raw>2||seg.ai.ot>4&&seg.ai.ot!==5&&seg.ai.ot!==29);
   if(odd&&!ASRWAV.no){ try{ seg=await asrWav(seg) }catch(e){} }
@@ -4770,6 +4782,7 @@ async function asrSeg(seg,ctx){
   let arr=await ask('ouvir',0);
   if(!arr||!arr.length){ arr=await ask('ouvir',0.3)||[];
     if(!arr.length){ try{ arr=await ask('ouvir2',0)||[] }catch(e){ arr=[] } }
+    if(!arr.length&&enCtx.length){ const saved=prompt; prompt+='\n- The English subtitle reference indicates there may be dialogue in this clip. Listen to the audio once more for quiet or overlapping Korean speech. Return only Korean words that are audible; do not translate or invent speech from the English text.'; try{ arr=await ask('ouvir2',0.2)||[] }catch(e){ arr=[] } finally{ prompt=saved } }
     if(!arr.length&&!ASRWAV.no){ /* ainda nada: ouve cada metade do trecho separada */
       try{ const w=seg.mime==='audio/wav'?seg:await asrWav(seg); const u=w.bytes, R=16000;
         const pcm=new Int16Array(u.buffer.slice(u.byteOffset+44,u.byteOffset+u.byteLength)), mid=pcm.length>>1, ov=3*R;
@@ -4790,6 +4803,23 @@ function asrFix(list){ list.sort((a,b)=>a.s-b.s); const out=[];
     if(!dup)out.push(c) }
   out.forEach((c,i)=>{ const n=out[i+1]; if(n&&c.e>n.s-0.05)c.e=Math.max(c.s+0.4,n.s-0.05); if(c.e-c.s>8)c.e=c.s+8 }); return out }
 function asrNames(){ const own=String(prefs.asrNames||'').split(/[,、\s]+/).filter(x=>/[가-힣]/.test(x)); const auto=[...NAMES].filter(x=>/^[가-힣]{2,4}$/.test(x)); return [...new Set(own.concat(auto))].slice(0,40).join(', ') }
+let asrEnglishPick=null;
+function asrEnglishCues(cues,explicit){ if(!Array.isArray(cues)||!cues.length)return false; const g=langGuess(cues); if(g==='en')return true; if(g)return false; if(!explicit)return false; const s=cues.slice(0,100).map(c=>String(c.t||'')).join(' '); return /[A-Za-z]{2}/.test(s)&&!/[가-힣ぁ-ヿ一-鿿Ѐ-ӿ؀-ۿ]/.test(s) }
+function asrSubParts(f){ const rp=String(f&&f.webkitRelativePath||f&&f.name||''), name=rp.split('/').pop()||'', stem=name.replace(/\.[^.]+$/,''); const m=/(?:[._ -](?:en|eng|english)(?:[-_. ](?:us|gb|au|ca))?)$/i.exec(stem); return {dir:rp.includes('/')?rp.slice(0,rp.lastIndexOf('/')).toLowerCase():'',stem:(m?stem.slice(0,m.index):stem).toLowerCase(),marked:!!m} }
+async function asrEnglishReference(f,key){
+  if(asrEnglishPick&&!asrEnglishPick.key)asrEnglishPick.key=key;
+  if(asrEnglishPick&&asrEnglishPick.key===key)return asrEnglishPick;
+  if(curKey===key&&asrEnglishCues(cues))return {cues:cues.slice(),label:'legenda inglesa já carregada',source:'carregada'};
+  if(asrEnglishPick&&asrEnglishPick.key!==key)asrEnglishPick=null;
+  if(curVid&&curFile&&curKey===key){
+    const want=asrSubParts(curFile), sidecars=(LIB.subs||[]).map(f=>({f,p:asrSubParts(f)})).filter(x=>x.p.stem===want.stem&&(!want.dir||!x.p.dir||x.p.dir===want.dir)).sort((a,b)=>Number(b.p.marked)-Number(a.p.marked));
+    for(const x of sidecars){ try{ const cs=parseSub(decodeText(await x.f.arrayBuffer())); if(asrEnglishCues(cs,x.p.marked))return {cues:cs,label:x.f.name,source:'arquivo correspondente'} }catch(e){} }
+    try{ const tracks=await readVideoTracks(curFile); const en=tracks.filter(t=>asrEnglishCues(t.cues,t.lk==='en')).sort((a,b)=>b.cues.length-a.cues.length)[0]; if(en)return {cues:en.cues,label:en.label||'faixa em inglês do vídeo',source:'faixa interna'} }catch(e){}
+  }
+  return null
+}
+$('#asrEn').onclick=()=>$('#asrEnIn').click();
+$('#asrEnIn').onchange=async e=>{ const f=e.target.files&&e.target.files[0]; e.target.value=''; if(!f)return; try{ const cs=parseSub(decodeText(await f.arrayBuffer())); if(!cs.length){ toast('Não encontrei falas nessa legenda'); return } if(!asrEnglishCues(cs,true)){ toast('O arquivo não parece estar em inglês; confira se escolheu a legenda correta'); return } asrEnglishPick={key:curKey||'',cues:cs,label:f.name,source:'escolhida manualmente'}; toast('Legenda em inglês carregada ('+cs.length+' falas); a IA usará como apoio') }catch(er){ toast('Não consegui ler a legenda em inglês') } };
 async function asrStart(af){
   if(TR.run){ toast('Já estou criando uma legenda'); return }
   if(af&&af.target)af=null;
@@ -4799,19 +4829,22 @@ async function asrStart(af){
   let st=null; try{ st=store.ok&&await tx('kv','readonly',s=>s.get('asr:'+key)) }catch(e){}
   const old=st&&st.seg!==ASR_SEG; const oldC=st&&!old?(st.old||st.cues||[]):[], base=st&&!old?(st.base!=null?st.base:st.next||0):0, done=st&&!old&&st.done?st.done:{};
   /* vários trechos ao mesmo tempo: um por chave do Google (até 4) */
-  const W=Math.max(1,Math.min(4,aiKeys().length)), running=new Set(), noAudioSegs=[]; let err=null, from=base, total=0;
+  const W=Math.max(1,Math.min(4,aiKeys().length)), running=new Set(), noAudioSegs=[]; let err=null, from=base, total=0, enRef=null;
   // Um array vazio significa que a IA falhou neste trecho; não o trate como concluído ao retomar.
   while(Array.isArray(done[from])&&done[from].length)from+=ASR_SEG;
   const cnt=()=>{ let n=oldC.length, k=0; for(const t in done){ n+=done[t].length; k++ } TR.n=n; if(total)TR.pct=Math.min(99,Math.round(100*(base+k*ASR_SEG)/total)) };
   const save=()=>{ try{ if(store.ok)tx('kv','readwrite',s=>s.put({seg:ASR_SEG,base,old:oldC,done,name},'asr:'+key)).catch(()=>{}) }catch(e){} const o=ssGet(); o.asr[key]=1; delete o.asrDel[key]; ssSet(o); syncSoon(60000) };
   try{
+    enRef=await asrEnglishReference(af&&curVid?curFile:f,af&&curVid?curKey:key);
+    if(my!==TR.g)return;
+    if(enRef)ailNote('Apoio de legenda em inglês ativado: '+enRef.label+' ('+enRef.cues.length+' falas). A IA vai conferir pelo áudio e não traduzir o texto inglês.');
     const gen=await audioSegs(f,from);
     for await(const seg of gen){ if(my!==TR.g)return; if(err)break; total=seg.total||total;
       if(done[seg.t0]&&done[seg.t0].length){ cnt(); asrUI(); continue }
       if(!seg.bytes.length){ done[seg.t0]=[]; noAudioSegs.push(seg.t0); cnt(); save(); asrUI(); continue }
       while(running.size>=W&&!err)await Promise.race(running); if(err||my!==TR.g)break;
       const pv=done[seg.t0-ASR_SEG]||(seg.t0-ASR_SEG<base?oldC:[]);
-      const job=asrSeg(seg,{names:asrNames(),prev:pv.slice(-3).map(c=>c.t)}).then(part=>{ if(my!==TR.g)return; done[seg.t0]=part; cnt(); save(); asrUI() }).catch(e=>{ if(!err)err=e }).finally(()=>running.delete(job));
+      const job=asrSeg(seg,{names:asrNames(),prev:pv.slice(-3).map(c=>c.t),english:asrEnglishWindow(enRef,seg)}).then(part=>{ if(my!==TR.g)return; done[seg.t0]=part; cnt(); save(); asrUI() }).catch(e=>{ if(!err)err=e }).finally(()=>running.delete(job));
       running.add(job); cnt(); asrUI() }
     await Promise.all([...running]); if(my!==TR.g)return; if(err)throw err;
     const cues=oldC.slice(); for(const t in done)cues.push(...done[t]);
@@ -5217,19 +5250,20 @@ $('#bOpen').onclick=()=>$('#file').click();
 $('#file').onchange=e=>{ const fs=[...e.target.files]; e.target.value=''; openFiles(fs) };
 async function openFiles(files){
   if(pane===7&&files.some(f=>!SUBX.test(f.name)))setPane(0);
-  const hasSrt=files.some(f=>SUBX.test(f.name)); let newVid=null; subTok++; vidTracks=[]; $('#trkRow').hidden=true; const auds=[];
+  const hasSrt=files.some(f=>SUBX.test(f.name)); let newVid=null; const loadedSubs=[]; subTok++; vidTracks=[]; $('#trkRow').hidden=true; const auds=[];
   for(const f of files){
     if(AUDX.test(f.name)||(f.type.startsWith('audio/')&&!/\.(mp4|webm|mkv|m4v|mov)$/i.test(f.name))){ auds.push(f); continue }
     if(SUBX.test(f.name)){
       const list=parseSub(decodeText(await f.arrayBuffer()));
       if(!list.length){toast('Não consegui ler as falas desse arquivo');continue}
-      setCues(list); toast(cues.length+' falas carregadas'); setPane(0);
+      loadedSubs.push({file:f,cues:list}); setCues(list); toast(cues.length+' falas carregadas'); setPane(0);
     } else if(f.type.startsWith('video/')||/\.(mp4|webm|mkv|m4v|mov)$/i.test(f.name)){
       TH.q.length=0; mkvStop(); vlcStop(); $('#atMenu').hidden=true; if(V.src)try{URL.revokeObjectURL(V.src)}catch(_){}
       let cu=null; if(f.path&&FILESP()&&FILESP().contentUri){ try{ cu=(await Promise.race([FILESP().contentUri({path:f.path}),sleep(800).then(()=>null)])||{}).uri||null }catch(_){} }
       V._alt=cu&&f.url?f.url:null; V.src=cu||f.url||URL.createObjectURL(f); videoName=f.name; $('#vname').textContent=f.name; $('#vname').title=f.name; curVid=true; setOff(lsGet('mf-off',{})[f.name]||0); prefs.vz=lsGet('mf-vz',{})[f.name]||1; applyPrefs(); setRate(userRate||1); $('#err').hidden=true; $('#hint').textContent=''; V.load(); newVid=f; curFile=f; curAudFile=null; curKey=f.name+'|'+f.size; if(XA.dataset.trk)xaDetach(); setTimeout(()=>{ if(curFile===f||(curKey===f.name+'|'+f.size))atScan(f) },300); wantSeek=posDB()[curKey]||null; xaDetach(); hideAudWarn(true); if(VLCP()&&pbMem()[curKey]){ const ws=wantSeek; setTimeout(()=>{ if(curFile===f&&!VL.on)vlcGo(ws&&ws.t||0,false,'') },50) } else audioCheck(f);
     }
   }
+  if(newVid&&loadedSubs.length){ const vp=asrSubParts(newVid), en=loadedSubs.find(x=>{ const sp=asrSubParts(x.file); return sp.stem===vp.stem&&asrEnglishCues(x.cues,sp.marked) }); if(en)asrEnglishPick={key:curKey,cues:en.cues,label:en.file.name,source:'legenda aberta junto com o vídeo'} }
   if(curVid&&cues.length&&cues[0].sample)setCues([]);
   if(auds.length){ if(curVid)xaAttach(auds[0]); else toast('Abra o vídeo primeiro e depois o áudio') }
   else if(newVid&&LIB.aud){ const base=newVid.name.replace(/\.[^.]+$/,'').toLowerCase(); const a=LIB.aud.get(base); if(a)xaAttach(a) }
