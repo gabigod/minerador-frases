@@ -3045,8 +3045,8 @@ async function glossItems(items,role,label){
     if(label)body._label=label; const d=await aiChat(body,c,role||'rapido'); const ch=d&&d.choices&&d.choices[0];
     let t=String((ch&&(ch.message?ch.message.content:ch.text))||'').replace(/<think>[\s\S]*?<\/think>/g,'');
     const o=JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1));
-    let newNames=0, newLemmas=0;
-    for(const r of parseGlossResp(o,groups)){
+    let newNames=0, newLemmas=0, applied=0;
+    for(const r of parseGlossResp(o,groups)){ applied++;
       const gr=byM.get(r.m); if(!gr)continue;
       if(r.name){ if(prefs.autoNames!==false){ let b=r.name; if(!gr.m.startsWith(b))b=gr.m; if(addName(b))newNames++ }
         gr.items.forEach(it=>{ GLC[it.m+'|'+it.line]='(name)' }); continue }
@@ -3058,6 +3058,7 @@ async function glossItems(items,role,label){
       /* mesma forma base em todas as frases de exemplo: vira correção permanente da superfície */
       if(r.lemma)GLMS[gr.m]=r.lemma;
     }
+    if(groups.length&&!applied)throw new Error('a IA devolveu resposta vazia ou quebrada');
     if(newLemmas)cacheClear();
     if(newNames){ refreshWords(); renderNames(); toast(newNames+(newNames>1?' nomes marcados':' nome marcado')+' como conhecido') }
     glaSave();
@@ -4998,7 +4999,7 @@ async function audioSegs(f,from){ const h=new Uint8Array(await f.slice(0,12).arr
 const THINKNO=new Set(lsGet('mf-thinkno',[]));
 async function aiNative(role,body,est){
   const t0=Date.now(); let last=null, tries=0;
-  for(;;){ const cands=await roleCands(role); if(!cands.length)throw last||new Error('nenhum modelo disponível nas suas chaves');
+  for(;;){ const cands=await roleCands(role); if(!cands.length)throw last||new Error(aiKeys().length?'nenhum modelo disponível nas suas chaves':'coloque uma chave do Google em Ajustes → IA');
     const {c:pk,w}=qPick(cands,est); if(!pk||w===Infinity)throw last||new Error('a cota grátis de hoje acabou em todas as chaves');
     if(w>0){ if(Date.now()-t0+w>240000)throw last||new Error('limite por minuto'); ailWait(role,Math.min(w,15000),'limite por minuto'); await sleep(Math.min(w,15000)); continue }
     if(++tries>8)throw last||new Error('a IA não respondeu');
@@ -5339,19 +5340,22 @@ async function anRun(){
       const id=AN.q[0], m=SUBS.find(x=>x.id===id); if(!m){AN.q.shift();continue} AN.cur=id;
       let cs=null; try{ cs=await tx('kv','readonly',st=>st.get('sub:'+id)) }catch(e){} if(!cs){ AN.q.shift(); continue }
       /* vários pedidos ao mesmo tempo: 2 por chave (até 8); o controle de limites escolhe chave e modelo livres */
-      const W=Math.max(2,Math.min(8,aiKeys().length*2)), ends={}; let next=m.prog, fails=0, lastSave=0;
+      const W=Math.max(2,Math.min(8,aiKeys().length*2)), ends={}; let next=m.prog, fails=0, lastSave=0; const failStarts=[];
       const chunkAt=j=>{ const idx=[], items=[], seen=new Set(); for(let x=j;x<cs.length&&idx.length<10;x++){ idx.push(x); for(const it of glaMissingLine(cs[x].t,cs[x].en)){ const kk=it.m+'|'+it.line; if(!seen.has(kk)){ seen.add(kk); items.push(it) } } } return {idx,items} };
       const worker=async()=>{ while(next<cs.length&&SUBS.includes(m)&&my===AN.g){
           if(navigator.onLine===false){ m.state='offline'; renderSubs(); await waitOnline(); continue }
           const st=next, ch=chunkAt(st); next=st+ch.idx.length;
           if(ch.items.length){ m.state='run'; let ok=false;
             for(let a=0;a<4&&!ok&&my===AN.g;a++){ try{ await glossItems(ch.items,a<1?'pesado':'rapido','Análise da legenda “'+m.name+'”'); ok=true }catch(e){ const em=String(e&&e.message||e); if(/cota grátis de hoje acabou/.test(em)){ m.state='retry'; renderSubs(); await sleep(60000) } else await sleep(2000*(a+1)) } }
-            if(!ok)fails++ }
+            if(!ok){ fails++; failStarts.push(st) } }
           ends[st]=st+ch.idx.length; while(ends[m.prog]!==undefined){ const e=ends[m.prog]; delete ends[m.prog]; m.prog=e }
           m.state=''; if(Date.now()-lastSave>1500){ lastSave=Date.now(); saveSubsIdx(); renderSubs() } } };
       await Promise.all(Array.from({length:W},worker));
       if(my!==AN.g)return;
-      if(SUBS.includes(m)){ m.done=m.prog>=cs.length; m.queued=false; saveSubsIdx(); if(m.done)syncSoon(5000); if(m.done)toast('Legenda pronta para offline: '+m.name+(fails?' ('+fails*10+' falas sem tradução; elas são traduzidas na hora em que aparecerem)':''),4000) }
+      if(SUBS.includes(m)){ m.done=m.prog>=cs.length&&!fails; m.queued=false;
+        if(fails)m.prog=Math.min(m.prog,...failStarts); /* pendente p/ retomar, não conta como pronta */
+        saveSubsIdx(); if(m.done){ syncSoon(5000); toast('Legenda pronta para offline: '+m.name,4000) }
+        else if(fails)toast('Análise da legenda “'+m.name+'” ficou pendente: '+fails+' trecho(s) falharam. Toque nela para retomar.',4500) }
       AN.q.shift(); AN.cur=null; renderSubs();
       if(cues.length){ refreshWords(); rerenderSub() }
     }
@@ -5963,23 +5967,36 @@ function aklSave(){ lsSet('mf-iadirty',1); try{ syncDirty() }catch(e){} if(!stor
 const aklMsg=t=>{ const e=$('#akLem'); if(e)e.textContent=t };
 const AKLSYS='For each Korean flashcard below, give dictionary forms (Korean only):\n- "t": the dictionary form(s) of the TARGET word exactly as it is used in its sentence (verbs/adjectives end in -다; for a noun that is also used as a 하다-verb give both, e.g. ["공부","공부하다"]; if the target has several words give each).\n- "s": the dictionary forms of the content words of the SENTENCE (nouns, verbs, adjectives, adverbs; no particles or endings).\nReply ONLY with a JSON object mapping each id to {"t":[...],"s":[...]}, e.g. {"123":{"t":["먹다"],"s":["어제","밥","먹다"]}}.';
 let AKLG=0;
+function aklParse(txt,batch){
+  let j=null; try{ const m=/\{[\s\S]*\}/.exec(String(txt||'')); j=JSON.parse(m?m[0]:txt) }catch(e){ j=null }
+  const cl=a=>(Array.isArray(a)?a:typeof a==='string'?[a]:[]).map(x=>String(x).trim()).filter(x=>/^[가-힣]+$/.test(x));
+  const ok=[],bad=[],entries={};
+  for(const id of batch){ const v=j&&j[id]; const tv=Array.isArray(v)?v:v&&v.t;
+    const l=cl(tv).slice(0,4);
+    if(!l.length){ bad.push(id); continue }
+    ok.push(id); entries[id]={v:2,h:AKC[id].h,l,s:cl(v&&v.s).slice(0,30)} }
+  return {ok,bad,entries};
+}
 async function akLemJob(force){
   if(AKLJ&&!force)return; const cfg=aiCfg(); if(!cfg.url||!Object.keys(AKC).length)return; AKLJ=true; const my=++AKLG; let tot=0, fails=0;
+  const tries={}, exhausted=new Set(); let pend=0;
   try{ for(;;){ if(my!==AKLG)return;
-      const all=Object.keys(AKC); tot=all.length; const todo=all.filter(id=>!AKL[id]||AKL[id].h!==AKC[id].h||AKL[id].v!==2); if(!todo.length)break;
+      const all=Object.keys(AKC); tot=all.length; const todo=all.filter(id=>(!AKL[id]||AKL[id].h!==AKC[id].h||AKL[id].v!==2)&&!exhausted.has(id)); if(!todo.length)break;
       aklMsg('A IA está lendo os cartões do Anki (alvo + frase): '+(tot-todo.length)+' de '+tot+'…');
       const batch=todo.slice(0,15), gem=/googleapis/.test(cfg.url);
       const usr=batch.map(id=>id+' | target: '+AKC[id].t.slice(0,60)+' | sentence: '+(AKC[id].s||'—').slice(0,180)).join('\n');
       const body={_label:'Leitura dos cartões do Anki',messages:[{role:'system',content:AKLSYS},{role:'user',content:usr}],temperature:0.1,max_tokens:gem?6000:2500,stream:false}; if(gem)body.reasoning_effort='low';
       let d; try{ d=await aiChat(body,cfg,'pesado'); fails=0 }catch(e){ if(my!==AKLG)return; if(++fails>=3)throw e; aklMsg('A IA não respondeu; tentando de novo em 20 s…'); await new Promise(r=>setTimeout(r,20000)); continue }
       if(my!==AKLG)return; const ch=d&&d.choices&&d.choices[0]; const txt=String((ch&&(ch.message?ch.message.content:ch.text))||'');
-      let j={}; try{ const m=/\{[\s\S]*\}/.exec(txt); j=JSON.parse(m?m[0]:txt) }catch(e){ j={} }
-      const cl=a=>(Array.isArray(a)?a:typeof a==='string'?[a]:[]).map(x=>String(x).trim()).filter(x=>/^[가-힣]+$/.test(x));
-      for(const id of batch){ const v=j[id]||{}; const tv=Array.isArray(v)?v:v.t; AKL[id]={v:2,h:AKC[id].h,l:cl(tv).slice(0,4),s:cl(v.s).slice(0,30)}; AKK.delete(id) }
+      const parsed=aklParse(txt,batch);
+      for(const id of parsed.ok){ AKL[id]=parsed.entries[id]; AKK.delete(id) }
+      /* resposta quebrada/vazia não vira "pronta": volta p/ fila, com limite; depois fica pendente visível */
+      for(const id of parsed.bad){ tries[id]=(tries[id]||0)+1; if(tries[id]>=3){ exhausted.add(id); pend++ } }
+      if(parsed.bad.length)aklMsg('A IA devolveu '+parsed.bad.length+' cartão(ões) sem forma base válida: '+(parsed.bad.some(id=>!exhausted.has(id))?'tentando de novo…':'ficaram pendentes para a próxima vez.'));
       aklSave(); akBuild(); akStore(); try{ refreshWords(); rerenderSub() }catch(e){} prepRender();
-      await new Promise(r=>setTimeout(r,2500));
+      await new Promise(r=>setTimeout(r,parsed.bad.length?4000:2500));
     }
-    if(tot)aklMsg('A IA já leu os '+tot+' cartões do Anki (palavra alvo e frase): o botão “Cartões” do dicionário acha a palavra mesmo conjugada.');
+    if(tot)aklMsg(pend?('A IA leu '+(tot-pend)+' de '+tot+' cartões; '+pend+' ficaram pendentes (resposta inválida) e serão tentados de novo quando o app abrir ou no botão de reler.'):('A IA já leu os '+tot+' cartões do Anki (palavra alvo e frase): o botão “Cartões” do dicionário acha a palavra mesmo conjugada.'));
   }catch(e){ aklMsg('Leitura dos cartões pela IA pausada ('+String(e&&e.message||e).slice(0,80)+'). Continua quando o app abrir de novo.') }
   finally{ if(my===AKLG)AKLJ=false; prepRender() }
 }
@@ -6248,9 +6265,9 @@ $('#busyX').onclick=()=>{cancelExp=true};
 const AI={cache:{},saved:{}}; let aiT=null;
 function saveAI(){ if(!store.ok)return; clearTimeout(aiT); aiT=setTimeout(()=>{ const ks=Object.keys(AI.cache); if(ks.length>5000)ks.slice(0,ks.length-5000).forEach(k=>delete AI.cache[k]); tx('kv','readwrite',s=>s.put({cache:AI.cache,saved:AI.saved},'ai')).catch(()=>{}) },500) }
 const aiMode=()=>'online';
-const OLDEF={url:'https://generativelanguage.googleapis.com/v1beta/openai',model:'gemini-3.5-flash-lite',model2:'gemini-3.1-flash-lite',key:'AQ.Ab8RN6IaN0ydBvfJDLqTPsmdgKa2kYWuGCYThJsOo9n8sn94Vg'};
+const OLDEF={url:'https://generativelanguage.googleapis.com/v1beta/openai',model:'gemini-3.5-flash-lite',model2:'gemini-3.1-flash-lite'};
 const OLP={groq:['https://api.groq.com/openai/v1','llama-3.3-70b-versatile'],gemini:['https://generativelanguage.googleapis.com/v1beta/openai','gemini-3.5-flash-lite'],or:['https://openrouter.ai/api/v1','meta-llama/llama-3.3-70b-instruct:free']};
-const aiCfg=()=>{ const m=aiMode(); if(m==='online'){ const ks=aiKeys(); return {url:(prefs.olUrl||OLDEF.url).trim().replace(/\/+$/,''),model:OLDEF.model,model2:OLDEF.model2,key:ks[0]||'',keys:ks,lang:prefs.aiEn?'en':'pt'} }
+const aiCfg=()=>{ const m=aiMode(); if(m==='online'){ const ks=aiKeys(); return {url:ks.length?(prefs.olUrl||OLDEF.url).trim().replace(/\/+$/,''):'',model:OLDEF.model,model2:OLDEF.model2,key:ks[0]||'',keys:ks,lang:prefs.aiEn?'en':'pt'} }
   return {url:m==='embed'?(prefs.embName?'embed':''):(prefs.aiUrl||'').trim().replace(/\/+$/,''),model:(prefs.aiModel||'').trim(),lang:prefs.aiEn?'en':'pt'} };
 /* tempo máximo por pedido: se a IA não responder nesse tempo, cancela e o app troca de modelo */
 const TMO={manual:8000,frases:20000,rapido:20000,pesado:60000,ouvir:15000,ouvir2:15000};
@@ -6273,7 +6290,7 @@ async function aiHttp(method,url,body,key,ms){
 const ptDay=()=>{ try{ return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles'}).format(new Date()) }catch(e){ return new Date(Date.now()-8*3600e3).toISOString().slice(0,10) } };
 const gBase=()=>aiCfg().url.replace(/\/openai$/,'');
 const BADKEYS=new Set(), DROP=new Set(), MODELS={}, AILAST={};
-function aiKeys(){ const l=Array.isArray(prefs.gKeys)?prefs.gKeys:[]; const out=[...new Set(l.map(x=>String(x||'').trim()).filter(Boolean))].filter(k=>!BADKEYS.has(k)); return out.length||l.some(x=>String(x||'').trim())?out:(BADKEYS.has(OLDEF.key)?[]:[OLDEF.key]) }
+function aiKeys(){ const l=Array.isArray(prefs.gKeys)?prefs.gKeys:[]; const out=[...new Set(l.map(x=>String(x||'').trim()).filter(Boolean))].filter(k=>!BADKEYS.has(k)); return out /* só chaves coladas em Ajustes; nenhuma embutida */ }
 async function gReq(method,url,body,key,ms){
   const hd={'Content-Type':'application/json','x-goog-api-key':key};
   if(isNative()){ const C=window.Capacitor, H=(C.Plugins&&C.Plugins.CapacitorHttp)||C.registerPlugin('CapacitorHttp');
@@ -6336,7 +6353,7 @@ const ROLES={
   manual:['gemini-3.6-flash','gemini-3-flash','gemini-2.5-flash','gemini-3.5-flash-lite','gemini-3.8-flash','gemini-3.1-flash-lite','gemma-4-31b'],
   frases:['gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemini-2.5-flash-lite','gemma-4-31b','gemma-4-26b'],
   rapido:['gemini-3.1-flash-lite','gemini-3.5-flash-lite','gemini-2.5-flash-lite','gemma-4-31b','gemma-4-26b'],
-  pesado:['gemini-3.1-flash-lite','gemini-3.5-flash-lite','gemini-2.5-flash-lite','gemma-4-31b','gemma-4-26b'],
+  pesado:['gemini-3.8-flash','gemini-3.6-flash','gemini-3-flash','gemini-2.5-flash','gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemma-4-31b'],
   ouvir:['gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemini-2.5-flash-lite','gemini-3.8-flash'],
   ouvir2:['gemini-3.8-flash','gemini-3.6-flash','gemini-3-flash','gemini-2.5-flash','gemini-3.5-flash-lite','gemini-3.1-flash-lite']};
 const KNOWN=new Set(['gemini-3.5-flash-lite','gemini-3.1-flash-lite']);
@@ -6395,6 +6412,7 @@ async function aiChat(body,c,role){
     if(!pk||w===Infinity)throw last||new Error('a cota grátis de hoje acabou em todas as chaves');
     if(w>0){ if(Date.now()-t0+w>150000)throw last||new Error('limite por minuto atingido; tente daqui a pouco'); ailWait(role,Math.min(w,15000),'limite por minuto'); await sleep(Math.min(w,15000)); continue }
     if(++tries>8)throw last||new Error('a IA não respondeu');
+    if(role==='pesado'&&/lite|gemma/i.test(pk.m)&&Date.now()-(aiChat._resNote||0)>600000){ aiChat._resNote=Date.now(); try{ ailNote('Trabalho pesado usando modelo reserva ('+mName(pk.m)+') por cota do modelo principal.') }catch(e){} }
     const s=qTake(pk), lg=ailAdd(role,pk,tries>1?'nova tentativa':'',body._label);
     try{ const d=await aiHttp('POST',c.url+'/chat/completions',aiFix(body,pk.m),pk.k,body._tmo||TMO[role]||30000); s.c429=0; if(MBUSY[pk.m])MBUSY[pk.m].n=0; const u=d&&d.usage&&d.usage.total_tokens; s.tok.push([Date.now(),u||est]); AILAST[role]=pk.m; ailEnd(lg,true,u?u+' tokens':''); return d }
     catch(e){ const em=String(e&&e.message||e); s.tok.push([Date.now(),est]); last=e; ailEnd(lg,false,/HTTP 429/.test(em)?'limite da cota':/HTTP 599/.test(em)?em.slice(9)+', trocando de modelo':/HTTP 5\d\d/.test(em)?'servidor do Google ocupado':em.slice(0,90));
@@ -6406,9 +6424,11 @@ async function aiChat(body,c,role){
   }
 }
 const SYSDEF='You are a language API that explains the nuance of the specified Korean word(s) in a sentence. Answer in english, in at most 60 words. Keep the specified word(s) in Korean. Do NOT output the language name, the word "nuance", the context sentence, or any romanization or pronunciation notes. End with the specific meaning in this context.';
+const SYSDEF_PT='Você é uma API de idiomas que explica a nuance da(s) palavra(s) coreana(s) indicada(s) numa frase. Responda em português brasileiro, em no máximo 60 palavras. Mantenha a(s) palavra(s) indicada(s) em coreano. NÃO escreva o nome do idioma, a palavra "nuance", a frase de contexto, nem romanização ou notas de pronúncia. Termine com o significado específico neste contexto.';
 const USRDEF='Previous line: {anterior}\nLine: {frase}\nNext line: {proxima}\nWord(s) exactly as written in the line: {palavra}';
+const USRDEF_PT='Fala anterior: {anterior}\nFala: {frase}\nPróxima fala: {proxima}\nPalavra(s) exatamente como escritas na fala: {palavra}';
 const AIDEF={
-  pt:{sys:SYSDEF,usr:USRDEF},
+  pt:{sys:SYSDEF_PT,usr:USRDEF_PT},
   en:{sys:SYSDEF,usr:USRDEF}};
 const aiPrompts=l=>({sys:(prefs.aiSys||'').trim()||AIDEF[l].sys,usr:(prefs.aiUsr||'').trim()||AIDEF[l].usr});
 function fillPrompts(){ const l=prefs.aiEn?'en':'pt'; $('#aiSys').value=prefs.aiSys||AIDEF[l].sys; $('#aiUsr').value=prefs.aiUsr||AIDEF[l].usr }
@@ -6570,7 +6590,7 @@ async function rvGen(c,force){
     const cfg=aiCfg(); if(!cfg.url)throw new Error('IA não configurada');
     const F=rvFields(c), targets=F.word.match(/[가-힣]+/g)||[]; if(!targets.length)throw new Error('o cartão não tem palavra alvo');
     const main=targets[0], oks=rvOrigKeys(F.sent,targets), excl=new Set(targets.concat(targets.map(keyOf),[...oks])), V=rvVocab(excl), gem=/googleapis/.test(cfg.url);
-    const lang='English', meaning=F.def.slice(0,600), orig=F.sent.slice(0,240), otr=(F.trans||'').slice(0,240), okl=[...oks].slice(0,24).join(', ');
+    const lang=prefs.aiEn?'English':'Brazilian Portuguese', meaning=F.def.slice(0,600), orig=F.sent.slice(0,240), otr=(F.trans||'').slice(0,240), okl=[...oks].slice(0,24).join(', ');
     let best=null, fb=''; const L=(()=>{ const x=Math.random(); return x<0.35?RVLEN[0]:x<0.75?RVLEN[1]:RVLEN[2] })();
     for(let at=0;at<3;at++){
       const usr='Target word: '+main+(orig?'\nORIGINAL sentence the learner studied (use it ONLY to know which meaning the target word has there; do NOT imitate it): '+orig+(otr?'\nOriginal sentence translation: '+otr:'')+(okl?'\nWords of the ORIGINAL you must NOT use: '+okl:''):'')+(meaning?'\nDictionary entry (it may list several senses: use ONLY the sense that fits the original sentence): '+meaning:'')+'\nALLOWED: '+V.list.join(', ')+'\nScene idea (optional, ignore it if it does not fit this word naturally): '+pick(RVSCENES)+'; tone idea (optional): '+pick(RVTONES)+'\nForm: '+pick(RVFORMS)+'\nLength: '+L.t+' (counted as space-separated words; never fewer than '+L.min+')'+(fb?'\n'+fb:'');
@@ -8850,7 +8870,7 @@ $('#aiAuto').onchange=e=>{prefs.aiAuto=e.target.checked;lsSet('mf-prefs',prefs)}
 $('#aiEn').onchange=e=>{prefs.aiEn=e.target.checked;lsSet('mf-prefs',prefs);fillPrompts()};
 $('#gKeyAdd').onclick=()=>{ if(!Array.isArray(prefs.gKeys))prefs.gKeys=[]; prefs.gKeys.push(''); lsSet('mf-prefs',prefs); renderKeys(); const ins=$$('#gKeys input'); if(ins.length)ins[ins.length-1].focus() };
 $('#aiUseBox').addEventListener('toggle',()=>aiUseRender());
-$('#olTest').onclick=async()=>{ const r=$('#olRes'); const keys=[...new Set((prefs.gKeys||[]).map(x=>String(x||'').trim()).filter(Boolean))]; if(!keys.length)keys.push(OLDEF.key);
+$('#olTest').onclick=async()=>{ const r=$('#olRes'); const keys=[...new Set((prefs.gKeys||[]).map(x=>String(x||'').trim()).filter(Boolean))]; if(!keys.length){ r.textContent='Cole uma chave do Google acima para usar a IA.'; return }
   r.textContent='Testando…'; const out=[];
   for(let i=0;i<keys.length;i++){ const k=keys[i]; BADKEYS.delete(k); const ms=await keyModels(k,true);
     if(!ms||BADKEYS.has(k)){ out.push('Chave '+(i+1)+': não funcionou (confira se copiou inteira).'); continue }
@@ -8924,7 +8944,7 @@ async function v2Gate(){
 async function init(){
   if(isNative())$('#file').removeAttribute('accept');
   try{ if(isNative()){ const AP=window.Capacitor.registerPlugin('App'); AP.addListener('backButton',()=>{ if(!$('#busy').hidden)return; if($('#nav').classList.contains('open')){navClose();return} if($('#akov')&&$('#akov').children.length&&($('#akov').querySelector('.dlgW,.pm'))){akCloseMenus();return} if(!$('#rv').hidden){rvClose();return} if(AKU.open){akBackPress();return} if(!$('#setbox').hidden){$('#setbox').hidden=true;return} if(!$('#vstats')||$('#vstats').hidden){} else {$('#vstats').hidden=true;return} const H=prefs.home!==false; if(pane!==0&&!(H&&pane===7)){setPane(H?7:0);return} if(document.body.classList.contains('fs')){document.body.classList.remove('fs');return} if(!$('#sheet').hidden){closeSheet();return} if(H&&pane===0){setPane(7);return} AP.minimizeApp() }) } }catch(e){}
-  Object.assign(prefs,lsGet('mf-prefs',{})); if(prefs.glY===undefined&&prefs.glO===false)prefs.glY=false; /* amarelo único: migra o interruptor antigo */ try{ orientUi(); if((prefs.orient||'auto')!=='auto')orientApply(prefs.orient,true) }catch(e){} try{ cutRead() }catch(e){} try{ $('#cutSel').value=prefs.cutMode==='simple'?'simple':'smart' }catch(e){} try{ $('#dictIcSel').value=prefs.dictIc===false?'0':'1'; if(prefs.home!==false){ setPane(7); [1500,4000,8000].forEach(t=>setTimeout(()=>{ if(pane===7)try{ homeRender() }catch(e){} },t)) } }catch(e){} try{ $('#asrNm').value=prefs.asrNames||'' }catch(e){} if(!Array.isArray(prefs.gKeys)){ prefs.gKeys=[...new Set([prefs.olKey,OLDEF.key].filter(Boolean))]; lsSet('mf-prefs',prefs) } { const dk=lsGet('mf-deck','Default'); $('#deckName').value=(!dk||dk==='Minerador de Frases')?'Default':dk } $('#aiUrl').value=prefs.aiUrl||''; $('#aiModel').value=prefs.aiModel||''; $('#aiAuto').checked=!!prefs.aiAuto; $('#aiEn').checked=!!prefs.aiEn; syncAiMode(); fillPrompts();
+  Object.assign(prefs,lsGet('mf-prefs',{})); if(prefs.glY===undefined&&prefs.glO===false)prefs.glY=false; /* amarelo único: migra o interruptor antigo */ try{ orientUi(); if((prefs.orient||'auto')!=='auto')orientApply(prefs.orient,true) }catch(e){} try{ cutRead() }catch(e){} try{ $('#cutSel').value=prefs.cutMode==='simple'?'simple':'smart' }catch(e){} try{ $('#dictIcSel').value=prefs.dictIc===false?'0':'1'; if(prefs.home!==false){ setPane(7); [1500,4000,8000].forEach(t=>setTimeout(()=>{ if(pane===7)try{ homeRender() }catch(e){} },t)) } }catch(e){} try{ $('#asrNm').value=prefs.asrNames||'' }catch(e){} if(!Array.isArray(prefs.gKeys)){ prefs.gKeys=[...new Set([prefs.olKey].filter(Boolean))]; lsSet('mf-prefs',prefs) } { const dk=lsGet('mf-deck','Default'); $('#deckName').value=(!dk||dk==='Minerador de Frases')?'Default':dk } $('#aiUrl').value=prefs.aiUrl||''; $('#aiModel').value=prefs.aiModel||''; $('#aiAuto').checked=!!prefs.aiAuto; $('#aiEn').checked=!!prefs.aiEn; syncAiMode(); fillPrompts();
   applyPrefs(); verInit(); if(window.__initSW)window.__initSW();
   const [d]=await Promise.all([loadDict(),idb()]);
   if(V2.hold){ if(!(await v2HasData())){ V2.hold=false; lsSet('mf-v2',1); lsSet('mf-gist','') } }
@@ -8951,7 +8971,7 @@ async function init(){
   if(V2.hold)v2Gate();
   window.__q={qWait,qState,qLim,qPick,roleCands,resolveModel,aiKeys,hgSim,ttsSplit}; window.__v2={V2,v2HasData,v2Wipe,v2Gate,V2KEEP}; window.__ak={AKN,RV,anCounts,anExport,anMergeFile,anCreateEmpty,anWipeCollection,anLapseNotes,anUndo,anImportFile,anAnswer,anNext,anWords,anAddNote,anMinModel,deliver:(...a)=>deliver(...a),anxCompute,anxState,anxKeys,anxPeriod,anxStreaks,akStatsExtra};
   window.__st={STAT,STO,stAll,stLkAll,stCtx,stDemoCtx,stCalc,stRender,stStreaks,SX,stDay,stAdd,stLook,lnEnter,lnLeave,LN,CH};
-  window.__app={ttsTidy,renderCards,get cards(){return cards},deconj,deconjAll,nominal,nominalAll,analyze,analyzeAll,known,knownHas,learnHas,LEARN:()=>LEARN,AK,GLM:()=>GLM,GLMS:()=>GLMS,isUnk,isKn,akSt,stateA,keyOf,cacheClear,holdWord,unknownList,parseGlossResp,validAiLemma,enTrackPick,cleanEn,enWindow,asrPrompt,pairEn,undoLast:()=>{ const f=lastUndoFn; lastUndoFn=null; if(f)f(); return !!f },get cues(){return cues},addFromText,parseSub,pctOf,gloss,G:()=>G,setCues,openSheet,sel,toggleSel,makeCard,setOff,setRate,get off(){return off}};
+  window.__app={ttsTidy,renderCards,get cards(){return cards},deconj,deconjAll,nominal,nominalAll,analyze,analyzeAll,known,knownHas,learnHas,LEARN:()=>LEARN,AK,GLM:()=>GLM,GLMS:()=>GLMS,isUnk,isKn,akSt,stateA,keyOf,cacheClear,holdWord,unknownList,parseGlossResp,validAiLemma,enTrackPick,cleanEn,enWindow,asrPrompt,pairEn,aiKeys,aiCfg,ROLES,AIDEF,aklParse,AKC:()=>AKC,undoLast:()=>{ const f=lastUndoFn; lastUndoFn=null; if(f)f(); return !!f },get cues(){return cues},addFromText,parseSub,pctOf,gloss,G:()=>G,setCues,openSheet,sel,toggleSel,makeCard,setOff,setRate,get off(){return off}};
 }
 init().catch(e=>{$('#load').innerHTML='<div><b>Erro ao carregar</b><br><small>'+String(e&&e.message||e)+'</small></div>'});
 })();
