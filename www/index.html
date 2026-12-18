@@ -915,7 +915,7 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
           <h3>Sincronizar entre aparelhos</h3>
           <input class="inp" id="syTok" type="password" placeholder="Token do GitHub (permissão gist)" autocomplete="off" spellcheck="false" aria-label="Token do GitHub">
           <div class="row"><button class="btn pri" id="syNow">Sincronizar agora</button><label class="note" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="syAuto"> automático</label></div>
-          <div class="note" id="syRes">Junta palavras conhecidas, nomes, traduções e explicações da IA e onde você parou entre os aparelhos que usam o mesmo token. O Anki sincroniza pelo botão de sincronizar da tela do Anki.</div>
+          <div class="note" id="syRes">Vai para um Gist secreto no seu GitHub: palavras conhecidas, nomes, traduções/explicações da IA, legendas guardadas, onde você parou e a coleção do Anki (sem as mídias). NÃO vão suas chaves da IA. Use um token só com a permissão “gist” (nada além disso).</div>
           <h3>Cores das palavras</h3>
           <div class="row"><button class="btn" id="akRef">Atualizar as cores</button><button class="btn" id="akOpenAnki">Abrir o Anki</button></div>
           <div class="note" id="akLem"></div>
@@ -1005,7 +1005,7 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
   <div class="pop" id="syncbox" hidden></div><div class="pop" id="zoombox" hidden></div>
   <div class="pop" id="ratebox" hidden>
     <div class="lb">Velocidade</div>
-    <div class="rw" id="rates"><button class="btn" data-r="1">1</button><button class="btn" data-r="1.25">1.25</button><button class="btn" data-r="1.5">1.5</button><button class="btn" data-r="1.75">1.75</button></div>
+    <div class="rw" id="rates"><button class="btn" data-r="0.5">0,5</button><button class="btn" data-r="0.75">0,75</button><button class="btn" data-r="1">1</button><button class="btn" data-r="1.25">1.25</button><button class="btn" data-r="1.5">1.5</button><button class="btn" data-r="1.75">1.75</button></div>
     <div class="rw" id="rateStep">
       <button class="btn" id="rateDn" aria-label="Diminuir a velocidade em 0,05" title="Diminuir 0,05 (segure para repetir)"><svg viewBox="0 0 24 24"><path d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg></button>
       <span id="rateVal" aria-live="polite">1,00×</span>
@@ -1030,6 +1030,7 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
     <button data-v="0"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>Vídeo</button>
     <button data-v="anki" class="akNav"><svg viewBox="0 0 24 24"><path d="M2.53 19.65l1.34.56v-9.03l-2.43 5.86c-.41 1.02.08 2.19 1.09 2.61zm19.5-3.7L17.07 3.98a2.01 2.01 0 0 0-1.81-1.23c-.26 0-.53.04-.79.15L7.1 5.95a2 2 0 0 0-1.08 2.6l4.96 11.97a2 2 0 0 0 2.6 1.08l7.36-3.05a1.99 1.99 0 0 0 1.09-2.6zM7.88 8.75c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-2 11c0 1.1.9 2 2 2h1.45l-3.45-8.34v6.34z"/></svg>Anki</button>
     <button data-v="3"><svg viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8z"/></svg>Biblioteca</button>
+    <button data-v="1"><svg viewBox="0 0 24 24"><path d="M4 5h16v2H4zm0 6h16v2H4zm0 6h10v2H4z"/></svg>Palavras</button>
     <button data-v="2"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Salvas</button>
     <button data-v="6"><svg viewBox="0 0 24 24"><path d="M4 20V10h3v10zm6.5 0V4h3v16zM17 20v-7h3v7z"/></svg>Estatísticas</button>
     <button data-v="5"><svg viewBox="0 0 24 24"><path d="M3 13h4l3-8 4 14 3-6h4v2h-2.8L14 21.4 10 7.6 8.4 15H3z"/></svg>Atividade da IA</button>
@@ -1044,7 +1045,7 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
   </div>
   <div id="busy" hidden><div class="bx"><b id="busyT">Exportando…</b><div class="bar"><i id="busyB"></i></div><div class="note" id="busyS"></div><button class="btn" id="busyX">Cancelar</button></div></div>
   <div id="atMenu" hidden role="menu"></div>
-<div id="toast" hidden></div>
+<div id="toast" hidden aria-live="polite"></div>
 </div>
 <input id="file" type="file" multiple accept="video/*,audio/*,.srt,.vtt,.ass,.ssa,.mp4,.webm,.mkv,.m4v,.mov,.mp3,.m4a,.aac,.ogg,.opus,.flac,text/plain" hidden>
 
@@ -2705,7 +2706,11 @@ function idb(){return new Promise(res=>{try{
     try{ if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().then(ok=>{ store.persist=!!ok }).catch(()=>{}) }catch(e){} };
   r.onerror=()=>res(false);r.onblocked=()=>res(false);
  }catch(e){res(false)}})}
-const tx=(st,mode,fn)=>new Promise((res,rej)=>{try{const t=store.db.transaction(st,mode);const q=fn(t.objectStore(st));t.oncomplete=()=>res(q&&q.result);t.onerror=()=>rej(t.error)}catch(e){rej(e)}});
+let storeErrShown=false;
+function storeErr(e){ if(storeErrShown)return; storeErrShown=true;
+  const m='⚠️ Não consegui gravar no aparelho ('+String(e&&e.name||e&&e.message||e).slice(0,60)+'). Pode ser falta de espaço: faça uma cópia em Ajustes e libere espaço.';
+  try{ toast(m,9000) }catch(_){} try{ const n=$('#dbNote'); if(n)n.textContent=m }catch(_){} }
+const tx=(st,mode,fn)=>new Promise((res,rej)=>{try{const t=store.db.transaction(st,mode);const q=fn(t.objectStore(st));t.oncomplete=()=>res(q&&q.result);t.onerror=()=>{ storeErr(t.error); rej(t.error) }}catch(e){ storeErr(e); rej(e)}});
 let saveT=null;
 let knownPrev=null; const KDEL=lsGet0('mf-kdel2',{}), KRE=lsGet0('mf-kre',{}); const isDel=w=>(KDEL[w]||0)>(KRE[w]||0); const CDEL=new Set(lsGet0('mf-cdel',[]));
 function lsGet0(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}}
@@ -2952,8 +2957,13 @@ function keyOf(surface,line){const a=analyze(surface,line);return a?a.lemma:surf
 
 /* ---------- legendas ---------- */
 function decodeText(buf){
+  const u=new Uint8Array(buf);
+  if(u[0]===0xFF&&u[1]===0xFE)return new TextDecoder('utf-16le').decode(buf);
+  if(u[0]===0xFE&&u[1]===0xFF)return new TextDecoder('utf-16be').decode(buf);
   try{return new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(e){}
-  try{return new TextDecoder('euc-kr').decode(buf)}catch(e){return new TextDecoder().decode(buf)}
+  const kr=new TextDecoder('euc-kr').decode(buf);
+  if(/[가-힣]/.test(kr))return kr;
+  try{return new TextDecoder('windows-1252').decode(buf)}catch(e){return kr}
 }
 function parseASS(text){
   const out=[], seen=new Set(); let fmt=null, ev=false;
@@ -2975,7 +2985,7 @@ function parseASS(text){
 }
 const SUBX=/\.(srt|vtt|ass|ssa)$/i, AUDX=/\.(mp3|m4a|aac|ogg|oga|opus|flac|wav)$/i;
 function parseSub(text){
-  text=text.replace(/^﻿/,'').replace(/\r/g,'');
+  text=text.replace(/^﻿/,'').replace(/\r/g,'').replace(/^NOTE[^\n]*(\n(?!\n)[^\n]*)*/gm,'');
   if(/^\s*\[events\]/im.test(text)&&/^\s*dialogue\s*:/im.test(text))return parseASS(text);
   const T='(?:(\\d+):)?(\\d{1,2}):(\\d{2})[,.](\\d{1,3})';
   const re=new RegExp('('+T+')\\s*-->\\s*('+T+')');
@@ -2995,7 +3005,7 @@ function parseSub(text){
 function wordEl(m,gl,line){
   const a=analyze(m,line), k=a?a.lemma:m, el=document.createElement('span');
   el.className='w'+(isUnkA(a,k)?' u':'')+(isYellowA(a,k)?' ay':'')+(NAMES.has(k)?' nm':''); el.dataset.s=m; el.dataset.k=k; el.tabIndex=0; el.setAttribute('role','button');
-  const t=document.createElement('span'); t.className='t'; t.textContent=m; el.append(t);
+  const t=document.createElement('span'); t.className='t'; t.lang='ko'; t.textContent=m; el.append(t);
   if(gl&&isUnkA(a,k)&&glOkA(a,k))addGloss(el,m,a,line);
   return el;
 }
@@ -3162,11 +3172,15 @@ function showVidStats(){
       const wr=document.createElement('div'); wr.className='tw'; S.top.forEach(([k,n])=>{ const b=document.createElement('button'); b.className='nr'; b.textContent=k+' ×'+n; b.onclick=e=>{ e.stopPropagation(); dictPeek(k,b) }; wr.append(b) }); pk.append(wr) }
     const ub=document.createElement('button'); ub.className='btn pri'; ub.style.cssText='width:100%;margin-top:10px;min-height:46px'; ub.textContent='Ver desconhecidas e marcar em lote'; ub.onclick=e=>{ e.stopPropagation(); pk.hidden=true; showUnknowns() }; pk.append(ub) }
   pk.hidden=false; const tb2=$('#top').getBoundingClientRect(), w=Math.min(440,innerWidth-16); pk.style.width=w+'px'; pk.style.left=Math.max(8,Math.min(innerWidth-w-8,$('#stVp').getBoundingClientRect().left))+'px'; pk.style.top=(tb2.bottom+6)+'px'; pk.style.maxHeight=(innerHeight-tb2.bottom-16)+'px' }
+let _statsCache={};
 function updateStats(){
   try{ const v=document.getElementById('vstats'); if(v&&!v.hidden)requestAnimationFrame(()=>{ v.hidden=true; showVidStats() }) }catch(e){}
   $('#stK').textContent=known.size.toLocaleString('pt-BR');
-  let tot=0,kn=0; for(const c2 of cues){const r=c2.t.match(/[가-힣]+/g)||[]; for(const w of r){tot++; const a=analyze(w,c2.t); if(isKnA(a,a?a.lemma:w))kn++}}
-  $('#stV').textContent=tot?Math.round(100*kn/tot)+'%':'—';
+  const ck=cues.length+'|'+(cues[0]?cues[0].t:'')+'|'+known.size+'|'+Object.keys(LEARN).length+'|'+AK.at;
+  if(_statsCache.ck!==ck){ let tot=0,kn=0;
+    for(const c2 of cues){const r=c2.t.match(/[가-힣]+/g)||[]; for(const w of r){ const a=analyze(w,c2.t),k=a?a.lemma:w; if(NAMES.has(k))continue; tot++; if(isKnA(a,k))kn++ }}
+    _statsCache={ck,txt:tot?Math.round(100*kn/tot)+'%':'—'} }
+  $('#stV').textContent=_statsCache.txt;
 }
 
 
@@ -3991,9 +4005,9 @@ function openSheet(surface,sentence,cueIdx,orig){
     const fb=[...acts.children], byT=t=>fb.find(b=>b.textContent===t), cardsB=fb.find(b=>/^Cartões \(/.test(b.textContent));
     const kn=knownHas(key);
     mk(bk,kn?'unk':'ok',kn?'Marcar como desconhecida':'Já conheço',kn?'on':'ok');
-    [byT('Salvar frase'),byT('Salvar frase com voz da IA')].forEach(b=>b&&b.remove()); /* salvar fica na lista de legendas */
+    const svB=byT('Salvar frase'), svV=byT('Salvar frase com voz da IA'); if(svV)svV.remove();
     sb.hidden=true;
-    mk(ab,'ai','Explicar com a IA'); mk(gf,'gen','Gerar frase (criador de cartões)');
+    mk(svB,'save','Salvar frase'); mk(ab,'ai','Explicar com a IA'); mk(gf,'gen','Gerar frase (criador de cartões)');
     if(cardsB)mk(cardsB,'cards','Ver os cartões com esta palavra','',(/\((\d+)\)/.exec(cardsB.textContent)||[])[1]);
     mk(byT('Esqueci'),'forgot','Esqueci (marca o cartão como De novo)','warn');
     hd.classList.add('icw'); hd.insertBefore(bar,xb); bar.append(xb); /* o X anda junto com os símbolos */
@@ -4268,7 +4282,9 @@ async function ccVoiceDo(all,onProg){
 async function saveCard(voice){
   const x=sheetCtx; if(!x||x.cueIdx<0){closeSheet();return}
   if(voice===true&&!aiKeys().length){ toast('Coloque uma chave do Google em Ajustes › IA para usar a voz da IA'); return }
+  const dup=cards.some(k=>k.sentence===(cues[x.cueIdx]||{}).t);
   const c=await makeCard([x.cueIdx],voice===true);
+  if(dup)toast('Aviso: essa frase já estava salva (criei outra cópia).',3500);
   toast((c&&!c.words.length?'Salva (sem palavras desconhecidas)':'Frase salva')+(voice===true?'. Fica em Salvas até a IA gravar o áudio, junto com outras frases.':'')); closeSheet();
 }
 const openCards=new Set();
@@ -4297,7 +4313,8 @@ function renderCards(){
     else if((c.words||[]).length&&aiCfg().url){const r=document.createElement('button'); r.className='btn'; r.style.marginTop='4px'; r.textContent=c.notesErr?'Tentar explicação da IA de novo':'Gerar explicação da IA'; r.onclick=()=>{ delete c.notesErr; queueNotes(c,null,null) }; b.append(r)}
     d.append(b0);
     const x=document.createElement('button'); x.textContent='×'; x.setAttribute('aria-label','Apagar frase salva');
-    x.onclick=async()=>{cards=cards.filter(k=>k.id!==c.id); CDEL.add(c.id); lsSet('mf-cdel',[...CDEL]); syncDirty(); if(store.ok){try{await tx('cards','readwrite',s=>s.delete(c.id))}catch(e){}} renderCards()};
+    x.onclick=async()=>{ const idx=cards.indexOf(c); cards=cards.filter(k=>k.id!==c.id); CDEL.add(c.id); lsSet('mf-cdel',[...CDEL]); syncDirty(); if(store.ok){try{await tx('cards','readwrite',s=>s.delete(c.id))}catch(e){}} renderCards();
+      toastAction('Frase salva apagada',async()=>{ CDEL.delete(c.id); lsSet('mf-cdel',[...CDEL]); cards.splice(Math.min(idx,cards.length),0,c); syncDirty(); if(store.ok){try{await tx('cards','readwrite',s=>s.put(c))}catch(e){}} renderCards(); toast('Frase restaurada') },5000) };
     d.append(x); box.append(d);
   });
   if(typeof anAutoAddSoon==='function'&&cards.length)anAutoAddSoon();
@@ -5614,6 +5631,7 @@ async function openFiles(files){
       V._alt=cu&&f.url?f.url:null; V.src=cu||f.url||URL.createObjectURL(f); videoName=f.name; $('#vname').textContent=f.name; $('#vname').title=f.name; curVid=true; setOff(lsGet('mf-off',{})[f.name]||0); prefs.vz=lsGet('mf-vz',{})[f.name]||1; applyPrefs(); setRate(userRate||1); $('#err').hidden=true; $('#hint').textContent=''; V.load(); newVid=f; curFile=f; curAudFile=null; curKey=f.name+'|'+f.size; if(XA.dataset.trk)xaDetach(); setTimeout(()=>{ if(curFile===f||(curKey===f.name+'|'+f.size))atScan(f) },300); wantSeek=posDB()[curKey]||null; xaDetach(); hideAudWarn(true); if(VLCP()&&pbMem()[curKey]){ const ws=wantSeek; setTimeout(()=>{ if(curFile===f&&!VL.on)vlcGo(ws&&ws.t||0,false,'') },50) } else audioCheck(f);
     }
   }
+  if(newVid&&!hasSrt)setCues([]); /* legenda do vídeo anterior não fica na tela */
   if(curVid&&cues.length&&cues[0].sample)setCues([]);
   if(auds.length){ if(curVid)xaAttach(auds[0]); else toast('Abra o vídeo primeiro e depois o áudio') }
   else if(newVid&&LIB.aud){ const base=newVid.name.replace(/\.[^.]+$/,'').toLowerCase(); const a=LIB.aud.get(base); if(a)xaAttach(a) }
@@ -5628,9 +5646,9 @@ $('#bPrev').onclick=()=>{ if(!cues.length)return; const pl=curVid&&!V.paused; if
 $('#bNext').onclick=()=>{ if(!cues.length)return; const pl=curVid&&!V.paused; if(cur>=0){ goCue(Math.min(cues.length-1,cur+1),pl); return } const {last}=cueNow(); goCue(Math.min(cues.length-1,last+1),pl) };
 $('#seek').oninput=e=>{ if(curVid&&V.duration)V.currentTime=V.duration*e.target.value/1000 };
 function setRate(v){
-  v=+v; if(!isFinite(v))v=1; v=Math.min(4,Math.max(1,Math.round(v*100)/100));
+  v=+v; if(!isFinite(v))v=1; v=Math.min(4,Math.max(0.25,Math.round(v*100)/100));
   userRate=v; V.defaultPlaybackRate=v; if(!holding)V.playbackRate=v; $('#rate').textContent=v+'×'; $('#rateVal').textContent=v.toFixed(2).replace('.',',')+'×';
-  $('#rateDn').disabled=v<=1; $('#rateUp').disabled=v>=4;
+  $('#rateDn').disabled=v<=0.25; $('#rateUp').disabled=v>=4;
   $$('#rates .btn').forEach(b=>b.classList.toggle('on',+b.dataset.r===v));
 }
 $('#rate').onclick=()=>{
@@ -5842,6 +5860,7 @@ $('#bRestore').onclick=()=>$('#bakIn').click();
 $('#bakIn').onchange=async e=>{ const f=e.target.files&&e.target.files[0]; e.target.value=''; if(!f)return;
   try{
     const d=JSON.parse(await f.text()); if(!d||d.app!=='minerador-frases')throw new Error('esse arquivo não é uma cópia do Minerador');
+    if(!confirm('Importar esta cópia?\n\n'+(d.known||[]).length+' palavras conhecidas, '+(d.cards||[]).length+' frases salvas, '+(d.names||[]).length+' nomes'+(d.at?'\nCópia de '+String(d.at).slice(0,10):'')+'\n\nEla soma ao que já existe aqui (não apaga). Chaves e servidor da IA não são alterados.')){ $('#bakRes').textContent='Importação cancelada.'; return }
     const k0=known.size; (d.known||[]).forEach(w=>known.add(w)); saveKnown(); try{ stMerge(d.stat) }catch(e){}
     (d.names||[]).forEach(n=>NAMES.add(n)); lsSet('mf-names',[...NAMES]);
     if(!KFIX)KFIX=lsGet0('mf-kfix',{}); KFIX=Object.assign({},d.kfix||{},KFIX); lsSet('mf-kfix',KFIX);
@@ -5856,7 +5875,9 @@ $('#bakIn').onchange=async e=>{ const f=e.target.files&&e.target.files[0]; e.tar
     const pos=lsGet('mf-pos',{}); for(const [k,v] of Object.entries(d.pos||{})){ if(!pos[k]||(v&&v.at>pos[k].at))pos[k]=v } lsSet('mf-pos',pos); seenMerge(d.seen);
     lsSet('mf-off',Object.assign(lsGet('mf-off',{}),d.off||{}));
     if(d.deck){ const dk=d.deck==='Minerador de Frases'?'Default':d.deck; lsSet('mf-deck',dk); $('#deckName').value=dk }
-    if(d.prefs){ const key=prefs.olKey, gk=prefs.gKeys; Object.assign(prefs,d.prefs); if(key)prefs.olKey=key; if(gk)prefs.gKeys=gk; lsSet('mf-prefs',prefs); applyPrefs(); syncAiMode(); fillPrompts() }
+    if(d.prefs){ const SAFE=['gloss','sub','list','sw','ss','sy','syp','vz','glR','glY','glO','autoNames','dictIc','cutMode','orient','home','aiEn','enRef','syAuto','gapOn','gapRate','libSort','anTimes','anTimer','anSwipe','asrNames'];
+      for(const k of SAFE)if(k in d.prefs)prefs[k]=d.prefs[k]; /* servidor/chaves/token nunca vêm da cópia */
+      lsSet('mf-prefs',prefs); applyPrefs(); syncAiMode(); fillPrompts() }
     refreshWords(); renderCards(); renderLib();
     $('#bakRes').textContent='Cópia importada: '+(known.size-k0).toLocaleString('pt-BR')+' palavras novas, '+nc+' cartões novos, as traduções da IA e as estatísticas. Se a chave da IA ainda não estiver aqui, cole de novo em "IA (online)".';
   }catch(er){ $('#bakRes').textContent='Não consegui importar: '+String(er&&er.message||er).slice(0,100) }
@@ -5891,7 +5912,7 @@ async function mergeSnap(d){
   return {nk,nc};
 }
 async function gh(method,path,body){
-  const tok=(prefs.syTok||'').trim(); const r=await fetch('https://api.github.com'+path,{method,headers:{'Authorization':'Bearer '+tok,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store'});
+  const tok=(prefs.syTok||'').trim(); const ctl=new AbortController(); const to=setTimeout(()=>ctl.abort(),30000); let r; try{ r=await fetch('https://api.github.com'+path,{method,headers:{'Authorization':'Bearer '+tok,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store',signal:ctl.signal}) }catch(e){ throw new Error(ctl.signal.aborted?'GitHub demorou demais (30 s); nada foi enviado':String(e&&e.message||e)) } finally{ clearTimeout(to) }
   if(!r.ok){ let t=''; try{t=(await r.text()).slice(0,140)}catch(e){} throw new Error('GitHub '+r.status+' '+t) }
   return r.json();
 }
@@ -5909,10 +5930,19 @@ async function syncNow(quiet){
     if(!id){ for(let pg=1;pg<=5&&!id;pg++){ const l=await gh('GET','/gists?per_page=100&page='+pg); if(!l.length)break; const f=l.find(g=>g.description===GIST_DESC); if(f)id=f.id } }
     let r={nk:0,nc:0};
     if(id){ const g=await gh('GET','/gists/'+id); const f=g.files&&g.files['minerador-sync.json'];
-      if(f){ let txt=f.content; if(f.truncated){ const rr=await fetch(f.raw_url,{cache:'no-store'}); txt=await rr.text() } if(txt){ const d=JSON.parse(txt); if(d&&d.app==='minerador-frases')r=await mergeSnap(d) } } }
+      if(f){ let txt=f.content; if(f.truncated){ const rr=await fetch(f.raw_url,{cache:'no-store'}); if(!rr.ok)throw new Error('não consegui ler a cópia do outro aparelho (HTTP '+rr.status+'); nada foi enviado'); txt=await rr.text() }
+        if(!txt||!txt.trim())throw new Error('a cópia do outro aparelho veio vazia; nada foi enviado');
+        let d; try{ d=JSON.parse(txt) }catch(e){ throw new Error('a cópia do outro aparelho está ilegível; nada foi enviado para não sobrescrever') }
+        if(!d||d.app!=='minerador-frases')throw new Error('a cópia do outro aparelho não é do Minerador; nada foi enviado');
+        r=await mergeSnap(d) } }
     let iaN=0, g2=null, subN=0;
-    if(id){ try{ g2=await gh('GET','/gists/'+id); const fi=g2.files&&g2.files['minerador-ia.json']; if(fi){ const txt=await ghText(fi); const d=JSON.parse(txt); if(d&&d.at!==+lsGet('mf-ia-at',0)){ iaN=await iaMerge(d); lsSet('mf-ia-at',d.at) } } }catch(e){} }
-    if(g2){ try{ const fs=g2.files&&g2.files['minerador-subs.json']; if(fs){ const d=JSON.parse(await ghText(fs)); if(d&&d.app==='minerador-subs')subN=await subsMerge(d,g2.files) } subN+=await asrMergeRemote(g2.files) }catch(e){} }
+    if(id){ g2=await gh('GET','/gists/'+id); const fi=g2.files&&g2.files['minerador-ia.json'];
+      if(fi){ let d; try{ d=JSON.parse(await ghText(fi)) }catch(e){ throw new Error('análises da IA do outro aparelho ilegíveis; nada foi enviado') }
+        if(d&&d.at!==+lsGet('mf-ia-at',0)){ iaN=await iaMerge(d); lsSet('mf-ia-at',d.at) } } }
+    if(g2){ const fs=g2.files&&g2.files['minerador-subs.json'];
+      if(fs){ let d; try{ d=JSON.parse(await ghText(fs)) }catch(e){ throw new Error('índice de legendas do outro aparelho ilegível; nada foi enviado') }
+        if(d&&d.app==='minerador-subs')subN=await subsMerge(d,g2.files) }
+      subN+=await asrMergeRemote(g2.files) }
     const iaUp=!!lsGet('mf-iadirty',0)||iaN>0;
     const body={files:{'minerador-sync.json':{content:JSON.stringify(snapshot())}}};
     if(iaUp){ const sn=iaSnap(); body.files['minerador-ia.json']={content:JSON.stringify(sn)}; lsSet('mf-ia-at',sn.at) }
@@ -5933,7 +5963,7 @@ setInterval(()=>{ if(prefs.syAuto!==false&&(lsGet('mf-sdirty',null)||lsGet('mf-a
 document.addEventListener('visibilitychange',()=>{ if(document.hidden&&prefs.syAuto!==false&&(lsGet('mf-sdirty',null)||lsGet('mf-an-dirty',null)))syncNow(true) });
 
 /* ---------- leitura de arquivos do Gist ---------- */
-async function ghText(f){ if(f&&!f.truncated&&typeof f.content==='string')return f.content; const r=await fetch(f.raw_url,{cache:'no-store'}); if(!r.ok)throw new Error('GitHub '+r.status); return r.text() }
+async function ghText(f){ if(f&&!f.truncated&&typeof f.content==='string')return f.content; const ctl=new AbortController(); const to=setTimeout(()=>ctl.abort(),30000); try{ const r=await fetch(f.raw_url,{cache:'no-store',signal:ctl.signal}); if(!r.ok)throw new Error('GitHub '+r.status); return await r.text() } finally{ clearTimeout(to) } }
 
 /* ---------- Anki do app: cores pelas revisões, "esqueci" ---------- */
 function akStore(){ if(store.ok)tx('kv','readwrite',st=>st.put({st:AK.st,ids:AK.ids,at:AK.at},'anki')).catch(()=>{}) }
@@ -5945,6 +5975,7 @@ $('#akOpenAnki').onclick=()=>akOpen();
 /* ---------- índice dos cartões do Anki: alvo + frase + forma de dicionário (IA) ---------- */
 let AKC={}, AKL={}, AKLJ=false, aklT=null;
 function akHash(s){ let h=0; for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0; return h }
+function sanitizeHtml(h){ const d=document.createElement('div'); d.innerHTML=String(h||''); d.querySelectorAll('script,style,iframe,object,embed,link,meta,form,input,button').forEach(e=>e.remove()); d.querySelectorAll('*').forEach(e=>{ for(const a of [...e.attributes]){ const n=a.name.toLowerCase(); if(n.startsWith('on')||((n==='href'||n==='src')&&/^\s*(javascript|data|vbscript):/i.test(a.value)))e.removeAttribute(a.name) } }); return d.innerHTML }
 const akTxt=h=>String(h||'').replace(/<br\s*\/?>|<\/(div|p|li)>/gi,' ').replace(/<[^>]+>/g,'').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 function akBuild(){ const stm={}, ids={}, rank={m:1,y:2,o:3};
   for(const id in AKC){ const c=AKC[id], st=c.st, ks=new Set();
@@ -6064,7 +6095,8 @@ $('#bAnkiNow').onclick=ankiNow;
 function renderNames(){ const b=$('#namesList'); if(!b)return; b.textContent=''; const arr=[...NAMES];
   if(!arr.length){ const n=document.createElement('span'); n.className='note'; n.textContent='Nenhum nome marcado ainda.'; b.append(n); return }
   arr.slice(-200).reverse().forEach(nm=>{ const c=document.createElement('button'); c.className='chip'; c.textContent=nm+' ×'; c.title='Tirar dos nomes e das conhecidas';
-    c.onclick=()=>{ NAMES.delete(nm); lsSet('mf-names',[...NAMES]); known.delete(nm); saveKnown(); cacheClear(); refreshWords(); rerenderSub(); renderNames() }; b.append(c) }) }
+    c.onclick=()=>{ NAMES.delete(nm); lsSet('mf-names',[...NAMES]); known.delete(nm); saveKnown(); cacheClear(); refreshWords(); rerenderSub(); renderNames();
+      toastAction('Nome «'+nm+'» removido',()=>{ NAMES.add(nm); lsSet('mf-names',[...NAMES]); known.add(nm); saveKnown(); cacheClear(); refreshWords(); rerenderSub(); renderNames(); toast('Nome restaurado') },5000) }; b.append(c) }) }
 $('#autoNames').checked=prefs.autoNames!==false;
 $('#autoNames').onchange=e=>{ prefs.autoNames=e.target.checked; lsSet('mf-prefs',prefs) };
 renderNames();
@@ -6074,7 +6106,8 @@ $('#bAnk').onclick=()=>{ if(typeof akKnownRun==='function')akKnownRun() };
   const nt=document.createElement('div'); nt.className='note'; nt.textContent='Lista as palavras desconhecidas do vídeo/episódio aberto, por frequência, para marcar várias como conhecidas de uma vez. Segurar uma palavra na legenda também alterna: vermelha vira conhecida, conhecida vira amarela (aprendendo) e amarela volta a conhecida.';
   box.append(h,b,nt) } }
 $('#bClear').onclick=()=>{$('#paste').value='';$('#addRes').textContent='';$('#addChips').textContent=''};
-$('#q').oninput=e=>{
+let _qT=null; $('#q').oninput=e=>{ clearTimeout(_qT); const ev={target:e.target}; _qT=setTimeout(()=>qSearch(ev),180) };
+function qSearch(e){
   const v=e.target.value.trim(), box=$('#qRes'); box.textContent='';
   if(!/[가-힣]/.test(v))return;
   const m=v.match(/[가-힣]+/)[0], a=analyze(m), k=a?a.lemma:m;
@@ -6410,8 +6443,8 @@ async function aiChat(body,c,role){
     if(!cands.length)throw last||new Error(aiKeys().length?'nenhum modelo disponível nas suas chaves':'coloque uma chave do Google em Ajustes → IA');
     const {c:pk,w}=qPick(cands,est);
     if(!pk||w===Infinity)throw last||new Error('a cota grátis de hoje acabou em todas as chaves');
-    if(w>0){ if(Date.now()-t0+w>150000)throw last||new Error('limite por minuto atingido; tente daqui a pouco'); ailWait(role,Math.min(w,15000),'limite por minuto'); await sleep(Math.min(w,15000)); continue }
-    if(++tries>8)throw last||new Error('a IA não respondeu');
+    if(w>0){ if(Date.now()-t0+w>(role==='manual'?20000:150000))throw last||new Error('limite por minuto atingido; tente daqui a pouco'); ailWait(role,Math.min(w,15000),'limite por minuto'); await sleep(Math.min(w,15000)); continue }
+    if(++tries>(role==='manual'?2:8))throw last||new Error('a IA não respondeu');
     if(role==='pesado'&&/lite|gemma/i.test(pk.m)&&Date.now()-(aiChat._resNote||0)>600000){ aiChat._resNote=Date.now(); try{ ailNote('Trabalho pesado usando modelo reserva ('+mName(pk.m)+') por cota do modelo principal.') }catch(e){} }
     const s=qTake(pk), lg=ailAdd(role,pk,tries>1?'nova tentativa':'',body._label);
     try{ const d=await aiHttp('POST',c.url+'/chat/completions',aiFix(body,pk.m),pk.k,body._tmo||TMO[role]||30000); s.c429=0; if(MBUSY[pk.m])MBUSY[pk.m].n=0; const u=d&&d.usage&&d.usage.total_tokens; s.tok.push([Date.now(),u||est]); AILAST[role]=pk.m; ailEnd(lg,true,u?u+' tokens':''); return d }
@@ -6440,8 +6473,9 @@ async function aiAsk(sentence,surface,key,cueIdx,lastIdx,force){
   const pv=(cueIdx>0&&cues[cueIdx-1]&&cues[cueIdx-1].t||'').trim(), li=lastIdx!=null?lastIdx:cueIdx, nx=(li>=0&&cues[li+1]&&cues[li+1].t||'').trim();
   const ck=c.lang+'|'+(prefs.aiSys||'')+'|'+(prefs.aiUsr||'')+'|'+pv+'|'+sentence+'|'+nx+'|'+surface; if(AI.cache[ck]&&!force)return AI.cache[ck];
   const P=aiPrompts(c.lang);
+  const chosen=(()=>{ try{ const sel=SEL.get(key+'|'+cueIdx); const g=G[key]; if(sel&&sel.size&&g)return [...sel].map(i=>g[i]&&g[i][1]).filter(Boolean).join('; ') }catch(e){} return '' })();
   const usr=P.usr.replace(/\{anterior\}/g,pv||'—').replace(/\{proxima\}/g,nx||'—').replace(/\{frase\}/g,()=>sentence).replace(/\{palavra\}/g,()=>surface), sys=P.sys;
-  const msgs=[{role:'system',content:sys},{role:'user',content:usr}]; let d;
+  const msgs=[{role:'system',content:sys},{role:'user',content:usr+(chosen?'\nChosen dictionary sense: '+chosen:'')}]; let d;
   if(c.url==='embed'){ d=await embChat(msgs) }
   else{ const body={messages:msgs,temperature:0.2,max_tokens:/googleapis/.test(c.url)?2000:600,stream:false}; if(/googleapis/.test(c.url))body.reasoning_effort='low'; d=await aiChat(body,c,'manual') }
   const ch=d&&d.choices&&d.choices[0]; let t=(ch&&(ch.message?ch.message.content:ch.text))||'';
@@ -7832,7 +7866,7 @@ function akOverview(did){
     bd.innerHTML='<div class="ov"><h1></h1><div class="ds"></div><div class="td"><span>Novos:</span><b style="color:#42a5f5">'+c.new+'</b><span>Aprendendo:</span><b style="color:#ef5350">'+c.learning+'</b><span>A revisar:</span><b style="color:#66bb6a">'+c.review+'</b></div>'+
       (any?'<button class="mbtn study">Estudar</button>':'<div class="cg">Parabéns! Você concluiu este baralho por enquanto.</div><div class="tot nx"></div><button class="mbtn sec cs">Estudo personalizado</button>')+
       '<div class="tot">Total de novos cartões: '+akNum(nw)+'<br>Total de cartões: '+akNum(tot)+'</div></div>';
-    bd.querySelector('h1').textContent=d.name; const ds=bd.querySelector('.ds'); if(d.desc){ ds.innerHTML=d.desc.replace(/<script[\s\S]*?<\/script>/gi,'') } else ds.remove();
+    bd.querySelector('h1').textContent=d.name; const ds=bd.querySelector('.ds'); if(d.desc){ ds.innerHTML=sanitizeHtml(d.desc) } else ds.remove();
     if(any)bd.querySelector('.study').onclick=()=>anStudy(did);
     else { bd.querySelector('.cs').onclick=()=>akCustomStudy(d); const tm=anTiming(); let nd=null, nl=null; for(const x of col.cards.values()){ if(!ids.has(x.did)||x.queue<0)continue; if(x.queue===2||x.queue===3){ const dd=x.due-tm.today; if(dd>0&&(nd==null||dd<nd))nd=dd } if((x.queue===1||x.queue===4)&&x.due<tm.nextDayAt&&(nl==null||x.due<nl))nl=x.due }
       bd.querySelector('.nx').textContent=(nl!=null?'O próximo cartão em aprendizado fica pronto em '+Math.max(1,Math.round((nl-tm.now)/60))+' min. ':'')+(nd!=null?('Próxima revisão: '+(nd===1?'amanhã':'em '+nd+' dias')+'.'):'') }
@@ -8102,7 +8136,7 @@ function akEditor(o){
   [mt,dk].forEach(s=>s.style.cssText='width:100%;background:transparent;color:#fff;border:0;border-bottom:1px solid #555;font:inherit;font-size:16px;padding:6px 0');
   const fw=document.createElement('div'); bd.append(fw); const tagF=akEl('<div class="fld"><label>Etiquetas</label><input type="text" class="tg" placeholder="separadas por espaço"></div>'); bd.append(tagF);
   const tg=tagF.querySelector('.tg'); tg.style.cssText='width:100%;background:transparent;border:0;border-bottom:1px solid #555;color:#fff;font:inherit;font-size:16px;padding:8px 2px;outline:0';
-  const fieldsUI=()=>{ fw.textContent=''; const m=col.models.get(+mt.value); if(!m)return; m.flds.forEach((f,i)=>{ const w=akEl('<div class="fld"><label></label><div class="ed" contenteditable="true"></div></div>'); w.querySelector('label').textContent=f.name; const ed=w.querySelector('.ed'); ed.innerHTML=note?(note.flds[i]||''):''; ed.dataset.i=i; fw.append(w) }) };
+  const fieldsUI=()=>{ fw.textContent=''; const m=col.models.get(+mt.value); if(!m)return; m.flds.forEach((f,i)=>{ const w=akEl('<div class="fld"><label></label><div class="ed" contenteditable="true"></div></div>'); w.querySelector('label').textContent=f.name; const ed=w.querySelector('.ed'); ed.innerHTML=sanitizeHtml(note?(note.flds[i]||''):''); ed.dataset.i=i; fw.append(w) }) };
   mt.onchange=()=>{ lsSet('mf-an-addmid',+mt.value); fieldsUI() };
   tg.value=note?note.tags.join(' '):(lsGet('mf-an-addtags','minerador')); fieldsUI();
   if(o.cid){ const c=col.cards.get(o.cid); if(c){ const info=akEl('<div class="fld"><label>Cartão</label><div style="color:#bdbdbd;font-size:14px"></div></div>'); info.querySelector('div').textContent=anColVal('card',c,note,anTiming())+' · '+anColVal('due',c,note,anTiming())+' · '+anColVal('deck',c,note,anTiming()); bd.append(info);
@@ -8774,7 +8808,7 @@ async function anSync(quiet){
   await anLoad(); ANS.busy=true; let got=0, sent=0, msg='';
   try{
     const id=await anGistId(); let g=await gh('GET','/gists/'+id); const files=g.files||{};
-    let meta=null; if(files['anki-meta.json']){ try{ meta=JSON.parse(await ghText(files['anki-meta.json'])) }catch(e){ meta=null } }
+    let meta=null; if(files['anki-meta.json']){ try{ meta=JSON.parse(await ghText(files['anki-meta.json'])) }catch(e){ throw new Error('metadados do Anki do outro aparelho ilegíveis; nada foi enviado para não sobrescrever') } }
     const col=AKN.col;
     if(!col){ if(meta){ await anAdoptBase(g,meta); return {msg:'Coleção baixada do outro aparelho'} } return {msg:'Ainda não há coleção para sincronizar'} }
     if(!meta||(meta.baseId!==col.baseId&&(col.baseAt||col.importedAt||0)>(meta.at||0))){ meta=await anUploadBase(id,meta?'import':'import'); return {msg:'Coleção enviada para o GitHub'} }
@@ -8782,7 +8816,7 @@ async function anSync(quiet){
     // eventos dos outros aparelhos
     for(const [name,f] of Object.entries(g.files||{})){
       const m=/^anki-ev-(.+)\.json$/.exec(name); if(!m||m[1]===AKN.dev)continue;
-      let d; try{ d=JSON.parse(await ghText(f)) }catch(e){ continue } if(!d||d.baseId!==AKN.col.baseId)continue;
+      let d; try{ d=JSON.parse(await ghText(f)) }catch(e){ throw new Error('revisões do outro aparelho ilegíveis ('+name+'); nada foi enviado') } if(!d||d.baseId!==AKN.col.baseId)continue;
       const fresh=(d.events||[]).filter(e=>e.seq>(AKN.seen[e.dev]||0)).sort((a,b)=>a.seq-b.seq);
       if(!fresh.length)continue;
       for(const e of fresh){ try{ anApply(AKN.col,e) }catch(er){ console.warn('evento remoto',er) } AKN.seen[e.dev]=Math.max(AKN.seen[e.dev]||0,e.seq); got++ }
@@ -8842,7 +8876,7 @@ function renderKeys(){ const box=$('#gKeys'); if(!box)return; box.textContent=''
   l.forEach((k,i)=>{ const r=document.createElement('div'); r.className='row krow'; const inp=document.createElement('input'); inp.className='inp'; inp.type='password'; inp.value=k; inp.placeholder='Chave da conta '+(i+1); inp.autocomplete='off'; inp.spellcheck=false; inp.setAttribute('aria-label','Chave de API da conta '+(i+1));
     inp.oninput=()=>{ prefs.gKeys[i]=inp.value.trim(); lsSet('mf-prefs',prefs); BADKEYS.delete(inp.value.trim()) };
     const sh=document.createElement('button'); sh.className='btn'; sh.textContent='Ver'; sh.onclick=()=>{ inp.type=inp.type==='password'?'text':'password'; sh.textContent=inp.type==='password'?'Ver':'Ocultar' };
-    const rm=document.createElement('button'); rm.className='btn'; rm.textContent='Remover'; rm.setAttribute('aria-label','Remover a chave '+(i+1)); rm.onclick=()=>{ prefs.gKeys.splice(i,1); lsSet('mf-prefs',prefs); renderKeys() };
+    const rm=document.createElement('button'); rm.className='btn'; rm.textContent='Remover'; rm.setAttribute('aria-label','Remover a chave '+(i+1)); rm.onclick=()=>{ const gone=prefs.gKeys.splice(i,1)[0]; lsSet('mf-prefs',prefs); renderKeys(); if(gone)toastAction('Chave removida',()=>{ prefs.gKeys.splice(i,0,gone); lsSet('mf-prefs',prefs); renderKeys(); toast('Chave restaurada') },5000) };
     r.append(inp,sh,rm); box.append(r) }) }
 function aiUseRender(){ const el=$('#aiUse'); if(!el)return; const q=lsGet('mf-q',{}), d=ptDay(), tot={}; for(const id in q){ const v=q[id]; if(v.day!==d||!v.m)continue; const t=tot[v.m]=tot[v.m]||{n:0,keys:0,full:0}; t.n+=v.n||0; t.keys++; if(v.full)t.full++ }
   const nk=Math.max(1,aiKeys().length), lines=Object.keys(tot).sort().map(m=>{ const t=tot[m], lim=qLim(m).rpd; return mName(m)+': '+t.n+(lim<1e8?' de '+lim*nk:'')+(t.full?' (cota de '+t.full+' chave'+(t.full>1?'s':'')+' acabou)':'') });
@@ -8943,7 +8977,7 @@ async function v2Gate(){
 }
 async function init(){
   if(isNative())$('#file').removeAttribute('accept');
-  try{ if(isNative()){ const AP=window.Capacitor.registerPlugin('App'); AP.addListener('backButton',()=>{ if(!$('#busy').hidden)return; if($('#nav').classList.contains('open')){navClose();return} if($('#akov')&&$('#akov').children.length&&($('#akov').querySelector('.dlgW,.pm'))){akCloseMenus();return} if(!$('#rv').hidden){rvClose();return} if(AKU.open){akBackPress();return} if(!$('#setbox').hidden){$('#setbox').hidden=true;return} if(!$('#vstats')||$('#vstats').hidden){} else {$('#vstats').hidden=true;return} const H=prefs.home!==false; if(pane!==0&&!(H&&pane===7)){setPane(H?7:0);return} if(document.body.classList.contains('fs')){document.body.classList.remove('fs');return} if(!$('#sheet').hidden){closeSheet();return} if(H&&pane===0){setPane(7);return} AP.minimizeApp() }) } }catch(e){}
+  try{ if(isNative()){ const AP=window.Capacitor.registerPlugin('App'); AP.addListener('backButton',()=>{ if(!$('#busy').hidden)return; if($('#nav').classList.contains('open')){navClose();return} if($('#akov')&&$('#akov').children.length&&($('#akov').querySelector('.dlgW,.pm'))){akCloseMenus();return} if(!$('#rv').hidden){rvClose();return} if(AKU.open){akBackPress();return} if(!$('#setbox').hidden){$('#setbox').hidden=true;return} if($('#unklist')&&!$('#unklist').hidden){$('#unklist').hidden=true;return} if(!$('#vstats')||$('#vstats').hidden){} else {$('#vstats').hidden=true;return} const H=prefs.home!==false; if(pane!==0&&!(H&&pane===7)){setPane(H?7:0);return} if(document.body.classList.contains('fs')){document.body.classList.remove('fs');return} if(!$('#sheet').hidden){closeSheet();return} if(H&&pane===0){setPane(7);return} AP.minimizeApp() }) } }catch(e){}
   Object.assign(prefs,lsGet('mf-prefs',{})); if(prefs.glY===undefined&&prefs.glO===false)prefs.glY=false; /* amarelo único: migra o interruptor antigo */ try{ orientUi(); if((prefs.orient||'auto')!=='auto')orientApply(prefs.orient,true) }catch(e){} try{ cutRead() }catch(e){} try{ $('#cutSel').value=prefs.cutMode==='simple'?'simple':'smart' }catch(e){} try{ $('#dictIcSel').value=prefs.dictIc===false?'0':'1'; if(prefs.home!==false){ setPane(7); [1500,4000,8000].forEach(t=>setTimeout(()=>{ if(pane===7)try{ homeRender() }catch(e){} },t)) } }catch(e){} try{ $('#asrNm').value=prefs.asrNames||'' }catch(e){} if(!Array.isArray(prefs.gKeys)){ prefs.gKeys=[...new Set([prefs.olKey].filter(Boolean))]; lsSet('mf-prefs',prefs) } { const dk=lsGet('mf-deck','Default'); $('#deckName').value=(!dk||dk==='Minerador de Frases')?'Default':dk } $('#aiUrl').value=prefs.aiUrl||''; $('#aiModel').value=prefs.aiModel||''; $('#aiAuto').checked=!!prefs.aiAuto; $('#aiEn').checked=!!prefs.aiEn; syncAiMode(); fillPrompts();
   applyPrefs(); verInit(); if(window.__initSW)window.__initSW();
   const [d]=await Promise.all([loadDict(),idb()]);
@@ -8964,6 +8998,7 @@ async function init(){
     try{ const a=await tx('kv','readonly',s=>s.get('ai')); if(a){AI.cache=a.cache||{};AI.saved=a.saved||{}} }catch(e){}
   }
   $('#dbNote').textContent=store.ok?'Tudo fica guardado neste aparelho. Faça uma cópia de vez em quando.':'Este aparelho não está guardando dados. Faça uma cópia antes de fechar o app.';
+  try{ if(navigator.storage&&navigator.storage.estimate)navigator.storage.estimate().then(es=>{ const n=$('#dbNote'); if(n&&es&&es.usage!=null)n.textContent+=' Espaço usado pelo app: '+Math.round(es.usage/1048576)+' MB'+(es.quota?' de '+Math.round(es.quota/1048576)+' MB disponíveis':'')+'.' }).catch(()=>{}) }catch(e){}
   setCues(SAMPLE.map(([s,e,t])=>({s,e,t,sample:true})));
   $('#hint').textContent='Toque em "abrir" (pasta, no topo) e escolha o vídeo e a legenda .srt. As falas abaixo são só um exemplo.';
   renderCards(); updateStats(); setCur(2,false);
@@ -8971,7 +9006,7 @@ async function init(){
   if(V2.hold)v2Gate();
   window.__q={qWait,qState,qLim,qPick,roleCands,resolveModel,aiKeys,hgSim,ttsSplit}; window.__v2={V2,v2HasData,v2Wipe,v2Gate,V2KEEP}; window.__ak={AKN,RV,anCounts,anExport,anMergeFile,anCreateEmpty,anWipeCollection,anLapseNotes,anUndo,anImportFile,anAnswer,anNext,anWords,anAddNote,anMinModel,deliver:(...a)=>deliver(...a),anxCompute,anxState,anxKeys,anxPeriod,anxStreaks,akStatsExtra};
   window.__st={STAT,STO,stAll,stLkAll,stCtx,stDemoCtx,stCalc,stRender,stStreaks,SX,stDay,stAdd,stLook,lnEnter,lnLeave,LN,CH};
-  window.__app={ttsTidy,renderCards,get cards(){return cards},deconj,deconjAll,nominal,nominalAll,analyze,analyzeAll,known,knownHas,learnHas,LEARN:()=>LEARN,AK,GLM:()=>GLM,GLMS:()=>GLMS,isUnk,isKn,akSt,stateA,keyOf,cacheClear,holdWord,unknownList,parseGlossResp,validAiLemma,enTrackPick,cleanEn,enWindow,asrPrompt,pairEn,aiKeys,aiCfg,ROLES,AIDEF,aklParse,AKC:()=>AKC,undoLast:()=>{ const f=lastUndoFn; lastUndoFn=null; if(f)f(); return !!f },get cues(){return cues},addFromText,parseSub,pctOf,gloss,G:()=>G,setCues,openSheet,sel,toggleSel,makeCard,setOff,setRate,get off(){return off}};
+  window.__app={ttsTidy,renderCards,get cards(){return cards},deconj,deconjAll,nominal,nominalAll,analyze,analyzeAll,known,knownHas,learnHas,LEARN:()=>LEARN,AK,GLM:()=>GLM,GLMS:()=>GLMS,isUnk,isKn,akSt,stateA,keyOf,cacheClear,holdWord,unknownList,parseGlossResp,validAiLemma,enTrackPick,cleanEn,enWindow,asrPrompt,pairEn,aiKeys,aiCfg,ROLES,AIDEF,aklParse,AKC:()=>AKC,undoLast:()=>{ const f=lastUndoFn; lastUndoFn=null; if(f)f(); return !!f },get cues(){return cues},addFromText,parseSub,decodeText,sanitizeHtml,pctOf,gloss,G:()=>G,setCues,openSheet,sel,toggleSel,makeCard,setOff,setRate,get off(){return off}};
 }
 init().catch(e=>{$('#load').innerHTML='<div><b>Erro ao carregar</b><br><small>'+String(e&&e.message||e)+'</small></div>'});
 })();
