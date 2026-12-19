@@ -913,7 +913,7 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
           <div class="row"><button class="btn" id="bCopy">Copiar todas as palavras</button><button class="btn" id="bWipe">Apagar banco</button></div>
           <h3>Backup automático no Drive</h3>
           <div class="note" id="drvInfo">Escolha uma pasta do seu Google Drive uma vez: o app guarda a permissão e envia sozinho o backup leve e o Anki (coleção inteira só na primeira vez; depois só as modificações e as mídias novas). Chaves da IA e token nunca vão junto.</div>
-          <div class="row"><button class="btn pri" id="drvPick">Escolher pasta do Drive</button><button class="btn" id="drvNow">Enviar agora</button><button class="btn" id="drvRestore">Restaurar do Drive</button><label class="note" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="drvAuto"> automático</label></div>
+          <div class="row"><button class="btn pri" id="drvPick">Escolher pasta do Drive</button><button class="btn" id="drvNow">Enviar agora</button><button class="btn" id="drvRestore">Restaurar do Drive</button><label class="note" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="drvAuto"> automático</label><label class="note" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="drvWifi"> mídia só no Wi-Fi</label></div>
           <div class="note" id="drvRes"></div>
           <div class="note" id="dbNote"></div>
           <h3>Sincronizar entre aparelhos</h3>
@@ -4340,7 +4340,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.18-2153'; let NATVER='';
+const APPVER='2026.12.18-2201'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -8915,7 +8915,10 @@ function drivePreviewText(info){
   return parts.length?parts.join('\n'):'Nada do Minerador nessa pasta ainda.';
 }
 /*DRIVE-PURE-END*/
-const DRV={busy:false,timer:null,lastErr:''};
+const DRV={busy:false,timer:null,lastErr:'',sent:0,recv:0};
+const driveFmtBytes=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(n<10240?1:0).replace('.',',')+' KB':(n/1048576).toFixed(n<10485760?1:0).replace('.',',')+' MB';
+const driveWifiOnly=()=>lsGet('mf-drive-wifi',1)!==0;
+async function driveOnWifi(){ try{ const r=await safCall('netInfo',{}); return r&&(r.type==='wifi'||r.type==='ethernet') }catch(e){ const c=navigator.connection; return !c||c.type==='wifi'||c.type==='ethernet' } }
 const driveUri=()=>lsGet('mf-drive-uri','');
 const driveAutoOn=()=>lsGet('mf-drive-auto',1)!==0;
 function driveStatus(msg){
@@ -8926,6 +8929,7 @@ function driveStatus(msg){
     :'Escolha uma pasta do seu Google Drive uma vez: o app guarda a permissão e envia sozinho o backup leve e o Anki (coleção inteira só na primeira vez; depois só as modificações e as mídias novas). Chaves da IA e token nunca vão junto.';
   if(msg!=null&&res)res.textContent=msg;
   const cb=$('#drvAuto'); if(cb)cb.checked=driveAutoOn();
+  const wf=$('#drvWifi'); if(wf)wf.checked=driveWifiOnly();
 }
 async function safCall(method,args){
   const P=FILESP(); if(!P||typeof P[method]!=='function')throw new Error('atualize o app para usar a pasta do Drive');
@@ -8946,12 +8950,14 @@ async function driveReadBytes(name,sizeHint){
     if(u.length<CH)break;
     if(total>64*1024*1024)throw new Error(name+' é grande demais para ler de uma vez');
   }
+  DRV.recv+=total;
   const out=new Uint8Array(total); let o=0;
   for(const c of chunks){ out.set(c,o); o+=c.length }
   return out;
 }
 const driveReadText=async name=>new TextDecoder('utf-8').decode(await driveReadBytes(name));
 async function driveWriteBytes(name,bytes){
+  DRV.sent+=bytes.length;
   const CH=2*1024*1024;
   if(!bytes.length){ await safCall('safWrite',{uri:driveUri(),name,data:'',append:false}); return }
   for(let off=0;off<bytes.length;off+=CH){
@@ -8969,42 +8975,69 @@ function anDriveTransport(){
     async writeMany(obj){ for(const n of Object.keys(obj))await driveWriteText(n,obj[n]); cache=null },
     async deleteMany(names){ for(const n of names){ try{ await safCall('safDelete',{uri:driveUri(),name:n}) }catch(e){} } cache=null } };
 }
-async function driveMediaSync(names,report){
-  await anLoad(); const col=AKN.col; if(!col)return {up:0,down:0,skip:0,big:0};
+async function driveMediaSync(names,report,manual){
+  await anLoad(); const col=AKN.col; if(!col)return {up:0,down:0,skip:0,big:0,deferred:0};
   let manifest={};
   if(names.has(DRIVE_FILES.mediaManifest)){
     try{ manifest=JSON.parse(await driveReadText(DRIVE_FILES.mediaManifest))||{} }
     catch(e){ throw new Error('índice de mídias do Drive ilegível; nada foi enviado') }
   }
   const wanted=[...anMediaWanted([...col.notes.values()])];
-  let up=0,down=0,big=0,changed=false;
-  const MAX=20*1024*1024;
-  for(const name of wanted){
-    let local=null; try{ local=await anMediaGet(name) }catch(e){}
-    const entry=manifest[name];
-    if(local){
-      const bytes=local instanceof Blob?new Uint8Array(await local.arrayBuffer()):local;
-      if(bytes.length>MAX){ big++; continue }
-      const hash=driveHash(bytesB64(bytes));
-      if(entry&&entry.hash===hash&&entry.size===bytes.length&&names.has(entry.file))continue;
-      const file=DRIVE_FILES.media(name);
-      await driveWriteBytes(file,bytes);
-      manifest[name]={file,size:bytes.length,hash,at:Date.now()}; changed=true; up++; names.add(file);
-    }else if(entry&&names.has(entry.file)){
+  // o que já está na pasta (índice + arquivo presente) nunca sobe nem é relido: mídia do Anki não muda de conteúdo
+  const missing=wanted.filter(name=>{ const e=manifest[name]; return !(e&&names.has(e.file)) });
+  let up=0,down=0,big=0,deferred=0,changed=false;
+  const MAX=64*1024*1024;
+  if(missing.length){
+    // mede antes de subir: primeira vez pode ser o deck inteiro (~700 MB)
+    const queue=[]; let totalBytes=0;
+    for(const name of missing){
+      let local=null; try{ local=await anMediaGet(name) }catch(e){}
+      if(!local){ const e=manifest[name]; if(e&&names.has(e.file))continue; continue }
+      const size=local instanceof Blob?local.size:local.length;
+      if(size>MAX){ big++; continue }
+      queue.push({name,local,size}); totalBytes+=size;
+    }
+    const toDownload=missing.filter(name=>{ const e=manifest[name]; return e&&names.has(e.file) });
+    if(queue.length&&driveWifiOnly()&&!(await driveOnWifi())){
+      deferred=queue.length;
+      report.push(queue.length+' mídia(s) ('+driveFmtBytes(totalBytes)+') esperando Wi-Fi');
+    }else if(queue.length){
+      if(totalBytes>50*1024*1024&&!lsGet('mf-drive-media-ok',0)){
+        const go=confirm('Primeira subida de mídias para o Drive: '+queue.length+' arquivos, '+driveFmtBytes(totalBytes)+' no total.\n\nIsso sobe uma única vez; depois só mídia nova. Continuar agora?'+(driveWifiOnly()?'':'\n\nDica: ligue "mídia só no Wi-Fi" para não gastar dados móveis.'));
+        if(!go){ deferred=queue.length; report.push('subida de mídias adiada por você ('+driveFmtBytes(totalBytes)+')'); }
+        else lsSet('mf-drive-media-ok',1);
+      }
+      if(!deferred){
+        for(const q of queue){
+          const bytes=q.local instanceof Blob?new Uint8Array(await q.local.arrayBuffer()):q.local;
+          const hash=driveHash(bytesB64(bytes));
+          const file=DRIVE_FILES.media(q.name);
+          await driveWriteBytes(file,bytes); /* em pedaços de 2 MB com append no nativo */
+          manifest[q.name]={file,size:bytes.length,hash,at:Date.now()}; changed=true; up++; names.add(file);
+          if(up%50===0)driveStatus('Enviando mídias para o Drive… '+up+' de '+queue.length);
+        }
+      }
+    }
+    for(const name of toDownload){
+      const entry=manifest[name];
+      let local=null; try{ local=await anMediaGet(name) }catch(e){}
+      if(local)continue;
       if(entry.size>MAX){ big++; continue }
+      if(driveWifiOnly()&&!(await driveOnWifi())){ deferred++; continue }
       const bytes=await driveReadBytes(entry.file);
       if(driveHash(bytesB64(bytes))!==entry.hash)throw new Error('mídia '+name+' veio diferente do índice; parei sem apagar nada');
-      await tx('kv','readwrite',s=>s.put({mime:anSniffMime(bytes,name),blob:new Blob([bytes],{type:anSniffMime(bytes,name)})},'anm:'+name));
+      const mime=anSniffMime(bytes,name);
+      await tx('kv','readwrite',s=>s.put({mime,blob:new Blob([bytes],{type:mime})},'anm:'+name));
       RVM.url.delete(name); down++;
     }
   }
   if(changed)await driveWriteText(DRIVE_FILES.mediaManifest,JSON.stringify(manifest));
-  if(big)report.push(big+' mídia(s) acima de 20 MB ficaram de fora');
-  return {up,down,big};
+  if(big)report.push(big+' mídia(s) acima de 64 MB ficaram de fora');
+  return {up,down,big,deferred};
 }
 async function driveSync(quiet,force){
   if(DRV.busy||!driveUri())return null;
-  DRV.busy=true;
+  DRV.busy=true; DRV.sent=0; DRV.recv=0;
   if(!quiet)driveStatus('Enviando para a pasta do Drive…');
   try{
     const st=await safCall('safStatus',{uri:driveUri()});
@@ -9041,8 +9074,8 @@ async function driveSync(quiet,force){
     }
     const report=[];
     const after=await driveList();
-    const media=await driveMediaSync(after.names,report);
-    lsSet('mf-drive-at',Date.now());
+    const media=await driveMediaSync(after.names,report,!quiet);
+    lsSet('mf-drive-at',Date.now()); lsSet('mf-drive-sent',DRV.sent);
     try{ localStorage.removeItem('mf-drive-dirty') }catch(e){}
     DRV.lastErr='';
     const bits=[];
@@ -9053,7 +9086,7 @@ async function driveSync(quiet,force){
     if(media.down)bits.push(media.down+' mídia(s) baixada(s)');
     if(dup)bits.push('havia '+dup+' arquivo(s) duplicado(s) na pasta; usei o mais recente');
     bits.push(...report);
-    driveStatus('Drive em dia às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+(bits.length?'. '+bits.join('; ')+'.':'. Nada novo para enviar.'));
+    driveStatus('Drive em dia às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+' · enviou '+driveFmtBytes(DRV.sent)+(DRV.recv?' · baixou '+driveFmtBytes(DRV.recv):'')+(bits.length?'. '+bits.join('; ')+'.':'. Nada novo para enviar.'));
     return {ok:true,bits};
   }catch(e){
     DRV.lastErr=String(e&&e.message||e);
@@ -9111,6 +9144,7 @@ function driveInit(){
   };
   $('#drvNow').onclick=()=>{ if(!driveUri()){ toast('Escolha a pasta do Drive primeiro'); return } driveSync(false,true) };
   $('#drvRestore').onclick=()=>driveRestore();
+  $('#drvWifi').onchange=e=>{ lsSet('mf-drive-wifi',e.target.checked?1:0); driveStatus(e.target.checked?'Mídias (fotos/áudios) só sobem e descem no Wi-Fi. Backup leve e modificações do Anki continuam em qualquer rede.':'Mídias podem usar dados móveis também.') };
   $('#drvAuto').onchange=e=>{ lsSet('mf-drive-auto',e.target.checked?1:0); driveStatus(e.target.checked?'Automático ligado: envia ao abrir e alguns minutos depois das mudanças.':'Automático desligado. Use “Enviar agora” quando quiser.') };
   if(driveUri()&&driveAutoOn())setTimeout(()=>driveSync(true),8000);
   setInterval(()=>{ if(driveUri()&&driveAutoOn()&&(lsGet('mf-drive-dirty',null)||lsGet('mf-an-dirty',null)))driveSync(true) },5*60*1000);

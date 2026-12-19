@@ -9,6 +9,9 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.media.MediaMetadataRetriever;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -742,5 +745,29 @@ public class FilesPlugin extends Plugin {
                 call.reject(String.valueOf(e.getMessage()));
             }
         });
+    }
+
+    /** tipo de conexao atual (wifi, dados moveis, nenhuma), para nao gastar banda com midia grande */
+    @PluginMethod
+    public void netInfo(PluginCall call) {
+        JSObject r = new JSObject();
+        String type = "none";
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                Network n = cm.getActiveNetwork();
+                NetworkCapabilities cap = n == null ? null : cm.getNetworkCapabilities(n);
+                if (cap != null) {
+                    if (cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) type = "wifi";
+                    else if (cap.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) type = "cellular";
+                    else if (cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) type = "ethernet";
+                    else type = "other";
+                }
+            }
+        } catch (Exception e) {
+            type = "unknown";
+        }
+        r.put("type", type);
+        call.resolve(r);
     }
 }
