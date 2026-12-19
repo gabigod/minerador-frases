@@ -4340,7 +4340,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.19-0524'; let NATVER='';
+const APPVER='2026.12.19-0545'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -8914,6 +8914,20 @@ function drivePreviewText(info){
   if(info.media)parts.push(info.media+' mídias (fotos/áudios)');
   return parts.length?parts.join('\n'):'Nada do Minerador nessa pasta ainda.';
 }
+function driveHashBytes(u){ let h1=0x811c9dc5,h2=0x01000193; for(let i=0;i<u.length;i++){ const c=u[i];
+  h1=Math.imul(h1^c,0x01000193)>>>0; h2=Math.imul(h2+(c<<1),0x85ebca6b)>>>0 } return 'b'+h1.toString(36)+'-'+h2.toString(36)+'-'+u.length }
+/* pool com recuo: se o provider reclamar, diminui a concorrencia em vez de falhar tudo */
+async function drivePool(items,limit,worker){
+  let idx=0,active=0,cur=Math.max(1,limit),done=0,failed=0; const errors=[];
+  await new Promise(resolve=>{
+    const pump=()=>{ while(active<cur&&idx<items.length){ const it=items[idx++]; active++;
+      Promise.resolve().then(()=>worker(it)).then(()=>{done++}).catch(e=>{failed++;errors.push(e);
+        if(cur>1)cur=Math.max(1,Math.floor(cur/2));}).finally(()=>{active--;pump()}); }
+      if(idx>=items.length&&active===0)resolve(); };
+    pump(); if(!items.length)resolve();
+  });
+  return {done,failed,errors,limit:cur};
+}
 /*DRIVE-PURE-END*/
 const DRV={busy:false,timer:null,lastErr:'',sent:0,recv:0};
 const driveFmtBytes=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(n<10240?1:0).replace('.',',')+' KB':(n/1048576).toFixed(n<10485760?1:0).replace('.',',')+' MB';
@@ -8993,13 +9007,13 @@ async function driveMediaSync(names,report,manual){
   if(missing.length){
     // mede antes de subir: primeira vez pode ser o deck inteiro (~700 MB)
     const queue=[]; let totalBytes=0;
-    for(const name of missing){
+    await drivePool(missing,12,async name=>{
       let local=null; try{ local=await anMediaGet(name) }catch(e){}
-      if(!local){ const e=manifest[name]; if(e&&names.has(e.file))continue; continue }
+      if(!local)return;
       const size=local instanceof Blob?local.size:local.length;
-      if(size>MAX){ big++; continue }
-      queue.push({name,local,size}); totalBytes+=size;
-    }
+      if(size>MAX){ big++; return }
+      queue.push({name,size}); totalBytes+=size;
+    });
     const toDownload=missing.filter(name=>{ const e=manifest[name]; return e&&names.has(e.file) });
     if(queue.length&&driveWifiOnly()&&!(await driveOnWifi())){
       deferred=queue.length;
@@ -9011,40 +9025,46 @@ async function driveMediaSync(names,report,manual){
         else lsSet('mf-drive-media-ok',1);
       }
       if(!deferred){
-        /* indice gravado DURANTE a subida: se interromper no meio dos ~700 MB,
-           a proxima vez retoma so do que falta em vez de reenviar tudo.
-           So entra no indice midia cuja escrita ja terminou. */
-        let sinceFlush=0,bytesSinceFlush=0;
-        const flushManifest=async()=>{ if(!changed)return;
-          await driveWriteText(DRIVE_FILES.mediaManifest,JSON.stringify(manifest));
-          changed=false; sinceFlush=0; bytesSinceFlush=0 };
-        try{
-          for(const q of queue){
-            const bytes=q.local instanceof Blob?new Uint8Array(await q.local.arrayBuffer()):q.local;
-            const hash=driveHash(bytesB64(bytes));
-            const file=DRIVE_FILES.media(q.name);
-            await driveWriteBytes(file,bytes);
-            manifest[q.name]={file,size:bytes.length,hash,at:Date.now()}; changed=true; up++; names.add(file);
-            sinceFlush++; bytesSinceFlush+=bytes.length;
-            if(sinceFlush>=25||bytesSinceFlush>=16*1024*1024)await flushManifest();
-            if(up%50===0)driveStatus('Enviando mídias para o Drive… '+up+' de '+queue.length);
-          }
-        }catch(e){ try{ await flushManifest() }catch(_){} throw e }
+        /* indice gravado DURANTE a subida (checkpoint): interromper retoma do que falta.
+           Uploads em paralelo (6 por vez, com recuo se o Drive reclamar); so entra
+           no indice midia cuja escrita ja terminou. Falha numa midia nao derruba as outras. */
+        let sinceFlush=0,bytesSinceFlush=0,doneBytes=0,flushChain=Promise.resolve();
+        const flushManifest=()=>{ if(!changed)return flushChain;
+          const snap=JSON.stringify(manifest); changed=false; sinceFlush=0; bytesSinceFlush=0;
+          flushChain=flushChain.then(()=>driveWriteText(DRIVE_FILES.mediaManifest,snap)).catch(()=>{changed=true});
+          return flushChain; };
+        let lastProg=0;
+        const prog=()=>{ const now=Date.now(); if(now-lastProg<500)return; lastProg=now;
+          driveStatus('Enviando mídias para o Drive… '+(up+failedUp).toLocaleString('pt-BR')+' de '+queue.length.toLocaleString('pt-BR')+' · '+driveFmtBytes(doneBytes)+' de '+driveFmtBytes(totalBytes)); };
+        let failedUp=0;
+        const res=await drivePool(queue,6,async q=>{
+          const local=q.local||await anMediaGet(q.name); if(!local)throw new Error('mídia sumiu do aparelho: '+q.name);
+          const bytes=local instanceof Blob?new Uint8Array(await local.arrayBuffer()):local;
+          const file=DRIVE_FILES.media(q.name);
+          await driveWriteBytes(file,bytes);
+          manifest[q.name]={file,size:bytes.length,hash:driveHashBytes(bytes),at:Date.now()}; changed=true; up++; names.add(file);
+          doneBytes+=bytes.length; sinceFlush++; bytesSinceFlush+=bytes.length;
+          if(sinceFlush>=100||bytesSinceFlush>=32*1024*1024)flushManifest();
+          prog();
+        });
+        failedUp=res.failed;
         await flushManifest();
+        if(failedUp)report.push(failedUp+' mídia(s) não subiram agora e ficam para a próxima sincronização');
       }
     }
-    for(const name of toDownload){
+    const dlRes=await drivePool(toDownload,6,async name=>{
       const entry=manifest[name];
       let local=null; try{ local=await anMediaGet(name) }catch(e){}
-      if(local)continue;
-      if(entry.size>MAX){ big++; continue }
-      if(driveWifiOnly()&&!(await driveOnWifi())){ deferred++; continue }
+      if(local)return;
+      if(entry.size>MAX){ big++; return }
+      if(driveWifiOnly()&&!(await driveOnWifi())){ deferred++; return }
       const bytes=await driveReadBytes(entry.file);
-      if(driveHash(bytesB64(bytes))!==entry.hash)throw new Error('mídia '+name+' veio diferente do índice; parei sem apagar nada');
+      if(driveHashBytes(bytes)!==entry.hash&&driveHash(bytesB64(bytes))!==entry.hash)throw new Error('mídia '+name+' veio diferente do índice');
       const mime=anSniffMime(bytes,name);
-      await tx('kv','readwrite',s=>s.put({mime,blob:new Blob([bytes],{type:mime})},'anm:'+name));
+      await tx('kv','readwrite',st=>st.put({mime,blob:new Blob([bytes],{type:mime})},'anm:'+name));
       RVM.url.delete(name); down++;
-    }
+    });
+    if(dlRes.failed)report.push(dlRes.failed+' mídia(s) não baixaram agora e ficam para a próxima sincronização');
   }
   if(changed)await driveWriteText(DRIVE_FILES.mediaManifest,JSON.stringify(manifest));
   if(big)report.push(big+' mídia(s) acima de 64 MB ficaram de fora');

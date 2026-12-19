@@ -438,7 +438,21 @@ public class FilesPlugin extends Plugin {
        O app guarda a permissao persistente da pasta e le/escreve arquivos pelo nome,
        sem login e sem duplicar: se ja existe arquivo com o nome, ele e truncado e reescrito. */
 
-    private static final ExecutorService SAF = Executors.newSingleThreadExecutor();
+    private static final ExecutorService SAF = Executors.newFixedThreadPool(6);
+
+    /* cache da listagem da pasta: com ~10 mil midias, listar tudo a cada escrita
+       era o maior gargalo. Escrita/leitura usam o cache; safList forca atualizar. */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Map<String, JSObject>> SAF_CACHE =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
+    private Map<String, JSObject> safChildrenCached(Uri tree, boolean force) throws Exception {
+        String key = tree.toString();
+        Map<String, JSObject> hit = SAF_CACHE.get(key);
+        if (hit != null && !force) return hit;
+        Map<String, JSObject> fresh = safChildren(tree, null);
+        SAF_CACHE.put(key, fresh);
+        return fresh;
+    }
 
     private String safDocName(Uri tree, String docId) {
         Cursor c = null;
@@ -457,7 +471,7 @@ public class FilesPlugin extends Plugin {
 
     /** lista os filhos da pasta: nome -> documento mais recente (duplicados do Drive sao contados) */
     private Map<String, JSObject> safChildren(Uri tree, int[] dupCount) throws Exception {
-        Map<String, JSObject> out = new HashMap<>();
+        Map<String, JSObject> out = new java.util.concurrent.ConcurrentHashMap<>();
         String treeDoc = DocumentsContract.getTreeDocumentId(tree);
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeDoc);
         Cursor c = getContext().getContentResolver().query(children, new String[] {
@@ -575,6 +589,7 @@ public class FilesPlugin extends Plugin {
                 if (s == null) throw new Exception("sem pasta escolhida");
                 int[] dup = new int[1];
                 Map<String, JSObject> kids = safChildren(Uri.parse(s), dup);
+                SAF_CACHE.put(s, kids);
                 JSArray out = new JSArray();
                 for (JSObject o : kids.values()) out.put(o);
                 JSObject r = new JSObject();
@@ -599,7 +614,8 @@ public class FilesPlugin extends Plugin {
             try {
                 if (s == null || name == null || len <= 0 || len > 6 * 1024 * 1024) throw new Exception("pedido invalido");
                 Uri tree = Uri.parse(s);
-                JSObject doc = safChildren(tree, null).get(name);
+                JSObject doc = safChildrenCached(tree, false).get(name);
+                if (doc == null) doc = safChildrenCached(tree, true).get(name);
                 if (doc == null) throw new Exception("arquivo nao encontrado na pasta: " + name);
                 in = getContext().getContentResolver().openInputStream(safDocUri(tree, doc.getString("docId")));
                 if (in == null) throw new Exception("nao consegui abrir " + name);
@@ -698,7 +714,8 @@ public class FilesPlugin extends Plugin {
                 }
                 Uri tree = Uri.parse(s);
                 ContentResolver cr = getContext().getContentResolver();
-                JSObject doc = safChildren(tree, null).get(name);
+                JSObject doc = safChildrenCached(tree, false).get(name);
+                if (doc == null) doc = safChildrenCached(tree, true).get(name);
                 Uri docUri;
                 if (doc != null) {
                     docUri = safDocUri(tree, doc.getString("docId"));
@@ -706,6 +723,14 @@ public class FilesPlugin extends Plugin {
                     String treeDoc = DocumentsContract.getTreeDocumentId(tree);
                     docUri = DocumentsContract.createDocument(cr, safDocUri(tree, treeDoc), safMime(name), name);
                     if (docUri == null) throw new Exception("o Drive nao deixou criar " + name + " nessa pasta");
+                    try {
+                        JSObject no = new JSObject();
+                        no.put("name", name);
+                        no.put("docId", DocumentsContract.getDocumentId(docUri));
+                        no.put("size", total);
+                        no.put("modified", System.currentTimeMillis());
+                        safChildrenCached(tree, false).put(name, no);
+                    } catch (Exception e) { /* cache e so otimizacao */ }
                 }
                 OutputStream out;
                 try {
@@ -768,6 +793,8 @@ public class FilesPlugin extends Plugin {
                         c.close();
                     }
                 }
+                Map<String, JSObject> cached = SAF_CACHE.get(s);
+                if (cached != null && deleted > 0) cached.remove(name);
                 JSObject r = new JSObject();
                 r.put("deleted", deleted);
                 call.resolve(r);
