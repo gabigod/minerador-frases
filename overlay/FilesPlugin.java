@@ -37,6 +37,8 @@ import org.json.JSONArray;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
@@ -653,9 +655,20 @@ public class FilesPlugin extends Plugin {
         return "application/octet-stream";
     }
 
+    /** temporario local onde o arquivo e montado pedaco a pedaco antes de ir para a pasta */
+    private File safTemp(String name) throws Exception {
+        File dir = new File(getContext().getCacheDir(), "saf-tmp");
+        if (!dir.exists() && !dir.mkdirs()) throw new Exception("sem espaco temporario no aparelho");
+        return new File(dir, Integer.toHexString(name.hashCode()) + "-" + name.replaceAll("[^A-Za-z0-9._-]", "_"));
+    }
+
     /**
-     * escreve um arquivo na pasta pelo nome (base64). append=false cria ou trunca o existente
-     * (sem duplicar); append=true continua do fim, para arquivos grandes em pedacos.
+     * Escreve um arquivo na pasta pelo nome (base64), em pedacos.
+     * O provider do Google Drive nao aceita append ("wa") via SAF, entao os pedacos
+     * sao montados num temporario local (append=false comeca do zero, append=true
+     * continua o temporario) e, no pedaco final (final=true), o arquivo inteiro e
+     * copiado para a pasta abrindo o destino UMA vez em "wt" (trunca o existente,
+     * sem duplicar e sem deixar resto de uma tentativa parcial anterior).
      */
     @PluginMethod
     public void safWrite(final PluginCall call) {
@@ -663,11 +676,26 @@ public class FilesPlugin extends Plugin {
         final String name = call.getString("name");
         final String data = call.getString("data");
         final boolean append = Boolean.TRUE.equals(call.getBoolean("append", false));
+        final boolean fin = Boolean.TRUE.equals(call.getBoolean("final", false));
         SAF.execute(() -> {
-            OutputStream out = null;
+            File tmp = null;
             try {
                 if (s == null || name == null || data == null) throw new Exception("pedido invalido");
                 if (name.contains("/") || name.contains("\\")) throw new Exception("nome de arquivo invalido");
+                tmp = safTemp(name);
+                byte[] bytes = Base64.decode(data, Base64.DEFAULT);
+                try (FileOutputStream fos = new FileOutputStream(tmp, append)) {
+                    fos.write(bytes);
+                }
+                long total = tmp.length();
+                if (!fin) {
+                    JSObject r = new JSObject();
+                    r.put("name", name);
+                    r.put("written", bytes.length);
+                    r.put("staged", total);
+                    call.resolve(r);
+                    return;
+                }
                 Uri tree = Uri.parse(s);
                 ContentResolver cr = getContext().getContentResolver();
                 JSObject doc = safChildren(tree, null).get(name);
@@ -675,34 +703,36 @@ public class FilesPlugin extends Plugin {
                 if (doc != null) {
                     docUri = safDocUri(tree, doc.getString("docId"));
                 } else {
-                    if (append) throw new Exception("arquivo sumiu da pasta no meio da escrita: " + name);
                     String treeDoc = DocumentsContract.getTreeDocumentId(tree);
                     docUri = DocumentsContract.createDocument(cr, safDocUri(tree, treeDoc), safMime(name), name);
                     if (docUri == null) throw new Exception("o Drive nao deixou criar " + name + " nessa pasta");
                 }
-                byte[] bytes = Base64.decode(data, Base64.DEFAULT);
+                OutputStream out;
                 try {
-                    out = cr.openOutputStream(docUri, append ? "wa" : "wt");
+                    out = cr.openOutputStream(docUri, "wt");
                 } catch (Exception e) {
-                    if (append) throw new Exception("a pasta nao aceita continuar o arquivo " + name + ": " + e.getMessage());
                     out = cr.openOutputStream(docUri, "w");
                 }
-                if (out == null) throw new Exception("nao consegui abrir " + name + " para escrever");
-                out.write(bytes);
-                out.flush();
-                out.close();
-                out = null;
+                if (out == null) throw new Exception("nao consegui abrir " + name + " para escrever na pasta");
+                try (InputStream in = new FileInputStream(tmp); OutputStream o = out) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+                    o.flush();
+                }
                 JSObject r = new JSObject();
                 r.put("name", name);
-                r.put("written", bytes.length);
+                r.put("written", total);
                 call.resolve(r);
             } catch (Exception e) {
-                call.reject(String.valueOf(e.getMessage()));
+                String m = String.valueOf(e.getMessage());
+                if (m == null || m.startsWith("Unsupported") || m.contains("mode:")) {
+                    m = "a pasta nao aceitou gravar " + name + "; confira a conexao e o espaco no Drive e tente \"Enviar agora\" de novo";
+                }
+                call.reject(m);
             } finally {
-                try {
-                    if (out != null) out.close();
-                } catch (Exception e) {
-                    // ignora
+                if (fin && tmp != null) {
+                    try { tmp.delete(); } catch (Exception e) { /* ignora */ }
                 }
             }
         });

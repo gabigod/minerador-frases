@@ -4340,7 +4340,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.18-2201'; let NATVER='';
+const APPVER='2026.12.19-0524'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -8959,9 +8959,12 @@ const driveReadText=async name=>new TextDecoder('utf-8').decode(await driveReadB
 async function driveWriteBytes(name,bytes){
   DRV.sent+=bytes.length;
   const CH=2*1024*1024;
-  if(!bytes.length){ await safCall('safWrite',{uri:driveUri(),name,data:'',append:false}); return }
+  /* o Drive nao aceita append via SAF: os pedacos montam um temporario local no
+     nativo e o pedaco final grava o arquivo inteiro na pasta de uma vez (truncando) */
+  if(!bytes.length){ await safCall('safWrite',{uri:driveUri(),name,data:'',append:false,final:true}); return }
   for(let off=0;off<bytes.length;off+=CH){
-    await safCall('safWrite',{uri:driveUri(),name,data:bytesB64(bytes.subarray(off,Math.min(off+CH,bytes.length))),append:off>0});
+    const end=Math.min(off+CH,bytes.length);
+    await safCall('safWrite',{uri:driveUri(),name,data:bytesB64(bytes.subarray(off,end)),append:off>0,final:end>=bytes.length});
   }
 }
 const driveWriteText=(name,txt)=>driveWriteBytes(name,new TextEncoder().encode(txt));
@@ -9008,14 +9011,26 @@ async function driveMediaSync(names,report,manual){
         else lsSet('mf-drive-media-ok',1);
       }
       if(!deferred){
-        for(const q of queue){
-          const bytes=q.local instanceof Blob?new Uint8Array(await q.local.arrayBuffer()):q.local;
-          const hash=driveHash(bytesB64(bytes));
-          const file=DRIVE_FILES.media(q.name);
-          await driveWriteBytes(file,bytes); /* em pedaços de 2 MB com append no nativo */
-          manifest[q.name]={file,size:bytes.length,hash,at:Date.now()}; changed=true; up++; names.add(file);
-          if(up%50===0)driveStatus('Enviando mídias para o Drive… '+up+' de '+queue.length);
-        }
+        /* indice gravado DURANTE a subida: se interromper no meio dos ~700 MB,
+           a proxima vez retoma so do que falta em vez de reenviar tudo.
+           So entra no indice midia cuja escrita ja terminou. */
+        let sinceFlush=0,bytesSinceFlush=0;
+        const flushManifest=async()=>{ if(!changed)return;
+          await driveWriteText(DRIVE_FILES.mediaManifest,JSON.stringify(manifest));
+          changed=false; sinceFlush=0; bytesSinceFlush=0 };
+        try{
+          for(const q of queue){
+            const bytes=q.local instanceof Blob?new Uint8Array(await q.local.arrayBuffer()):q.local;
+            const hash=driveHash(bytesB64(bytes));
+            const file=DRIVE_FILES.media(q.name);
+            await driveWriteBytes(file,bytes);
+            manifest[q.name]={file,size:bytes.length,hash,at:Date.now()}; changed=true; up++; names.add(file);
+            sinceFlush++; bytesSinceFlush+=bytes.length;
+            if(sinceFlush>=25||bytesSinceFlush>=16*1024*1024)await flushManifest();
+            if(up%50===0)driveStatus('Enviando mídias para o Drive… '+up+' de '+queue.length);
+          }
+        }catch(e){ try{ await flushManifest() }catch(_){} throw e }
+        await flushManifest();
       }
     }
     for(const name of toDownload){
@@ -9090,6 +9105,7 @@ async function driveSync(quiet,force){
     return {ok:true,bits};
   }catch(e){
     DRV.lastErr=String(e&&e.message||e);
+    if(/Unsupported mode|mode: wa/i.test(DRV.lastErr))DRV.lastErr='a pasta não aceitou gravar o arquivo; confira a conexão e o espaço no Drive e toque em “Enviar agora” de novo';
     driveStatus('Não consegui usar a pasta do Drive: '+DRV.lastErr.slice(0,160));
     if(!quiet)toast('Drive: '+DRV.lastErr.slice(0,90));
     return {ok:false,error:DRV.lastErr};
