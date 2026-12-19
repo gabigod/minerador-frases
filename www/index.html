@@ -3299,9 +3299,9 @@ function unknownList(){
     const a=analyze(w,c2.t), k=a?a.lemma:w;
     if(NAMES.has(k)||FUNC.has(k)||!isUnkA(a,k))continue;
     const keys=partsOf(a)||[k];
-    for(const kk of keys){ if(FUNC.has(kk)||NAMES.has(kk)||!isUnk(kk))continue;
+    for(const kk of keys){ if(FUNC.has(kk)||NAMES.has(kk)||!isUnk(kk)||akSt(kk)==='y')continue; /* lote é só de vermelhas: amarela já está aprendendo */
       let u=map.get(kk);
-      if(!u){ u={k:kk,n:0,surf:w,line:c2.t,st:akSt(kk)==='y'?'yellow':'red'}; map.set(kk,u) }
+      if(!u){ u={k:kk,n:0,surf:w,line:c2.t,st:'red'}; map.set(kk,u) }
       u.n++; }
   } }
   const arr=[...map.values()].sort((x,y)=>y.n-x.n||lvl(x.k)-lvl(y.k));
@@ -4336,7 +4336,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.18-1944'; let NATVER='';
+const APPVER='2026.12.18-2143'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
