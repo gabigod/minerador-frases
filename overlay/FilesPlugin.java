@@ -1,6 +1,8 @@
 package com.tem.minerador;
 
 import android.Manifest;
+import android.app.Activity;
+import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -10,10 +12,13 @@ import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.Base64;
 
+import androidx.activity.result.ActivityResult;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
@@ -22,18 +27,23 @@ import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import org.json.JSONArray;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -416,6 +426,321 @@ public class FilesPlugin extends Plugin {
                 }
             }
             call.resolve(r);
+        });
+    }
+
+    /* ================= pasta escolhida uma vez (Drive ou local, via SAF) =================
+       O app guarda a permissao persistente da pasta e le/escreve arquivos pelo nome,
+       sem login e sem duplicar: se ja existe arquivo com o nome, ele e truncado e reescrito. */
+
+    private static final ExecutorService SAF = Executors.newSingleThreadExecutor();
+
+    private String safDocName(Uri tree, String docId) {
+        Cursor c = null;
+        try {
+            Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, docId);
+            c = getContext().getContentResolver().query(doc,
+                new String[] { DocumentsContract.Document.COLUMN_DISPLAY_NAME }, null, null, null);
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        } catch (Exception e) {
+            // ignora
+        } finally {
+            if (c != null) c.close();
+        }
+        return null;
+    }
+
+    /** lista os filhos da pasta: nome -> documento mais recente (duplicados do Drive sao contados) */
+    private Map<String, JSObject> safChildren(Uri tree, int[] dupCount) throws Exception {
+        Map<String, JSObject> out = new HashMap<>();
+        String treeDoc = DocumentsContract.getTreeDocumentId(tree);
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeDoc);
+        Cursor c = getContext().getContentResolver().query(children, new String[] {
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED }, null, null, null);
+        if (c == null) throw new Exception("nao consegui listar a pasta escolhida");
+        try {
+            while (c.moveToNext()) {
+                String id = c.getString(0);
+                String name = c.getString(1);
+                if (id == null || name == null) continue;
+                JSObject o = new JSObject();
+                o.put("name", name);
+                o.put("docId", id);
+                o.put("mime", c.isNull(2) ? "" : c.getString(2));
+                o.put("size", c.isNull(3) ? -1L : c.getLong(3));
+                o.put("modified", c.isNull(4) ? 0L : c.getLong(4));
+                JSObject old = out.get(name);
+                if (old == null) {
+                    out.put(name, o);
+                } else {
+                    if (dupCount != null) dupCount[0]++;
+                    if (o.optLong("modified", 0) >= old.optLong("modified", 0)) out.put(name, o);
+                }
+            }
+        } finally {
+            c.close();
+        }
+        return out;
+    }
+
+    private Uri safDocUri(Uri tree, String docId) {
+        return DocumentsContract.buildDocumentUriUsingTree(tree, docId);
+    }
+
+    /** abre o seletor de pasta do Android (Drive, Downloads, cartao...) */
+    @PluginMethod
+    public void safPickFolder(PluginCall call) {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+            startActivityForResult(call, i, "safPicked");
+        } catch (Exception e) {
+            call.reject("nao consegui abrir o seletor de pasta: " + e.getMessage());
+        }
+    }
+
+    @ActivityCallback
+    private void safPicked(PluginCall call, ActivityResult res) {
+        if (call == null) return;
+        Intent d = res.getData();
+        if (res.getResultCode() != Activity.RESULT_OK || d == null || d.getData() == null) {
+            call.reject("nenhuma pasta escolhida");
+            return;
+        }
+        Uri u = d.getData();
+        try {
+            int flags = d.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            getContext().getContentResolver().takePersistableUriPermission(u, flags);
+        } catch (Exception e) {
+            call.reject("o Android nao deixou guardar a permissao dessa pasta: " + e.getMessage());
+            return;
+        }
+        JSObject r = new JSObject();
+        r.put("uri", u.toString());
+        String name = null;
+        try {
+            name = safDocName(u, DocumentsContract.getTreeDocumentId(u));
+        } catch (Exception e) {
+            // ignora
+        }
+        r.put("name", name == null ? "Pasta escolhida" : name);
+        r.put("provider", u.getAuthority() == null ? "" : u.getAuthority());
+        call.resolve(r);
+    }
+
+    /** a pasta continua acessivel (permissao guardada e listavel)? */
+    @PluginMethod
+    public void safStatus(final PluginCall call) {
+        final String s = call.getString("uri");
+        SAF.execute(() -> {
+            JSObject r = new JSObject();
+            try {
+                if (s == null) throw new Exception("sem pasta");
+                Uri tree = Uri.parse(s);
+                boolean perm = false;
+                for (android.content.UriPermission p : getContext().getContentResolver().getPersistedUriPermissions()) {
+                    if (p.getUri().equals(tree) && p.isReadPermission() && p.isWritePermission()) perm = true;
+                }
+                Map<String, JSObject> kids = safChildren(tree, null);
+                r.put("ok", true);
+                r.put("persisted", perm);
+                r.put("files", kids.size());
+                String name = safDocName(tree, DocumentsContract.getTreeDocumentId(tree));
+                r.put("name", name == null ? "" : name);
+            } catch (Exception e) {
+                r.put("ok", false);
+                r.put("error", String.valueOf(e.getMessage()));
+            }
+            call.resolve(r);
+        });
+    }
+
+    @PluginMethod
+    public void safList(final PluginCall call) {
+        final String s = call.getString("uri");
+        SAF.execute(() -> {
+            try {
+                if (s == null) throw new Exception("sem pasta escolhida");
+                int[] dup = new int[1];
+                Map<String, JSObject> kids = safChildren(Uri.parse(s), dup);
+                JSArray out = new JSArray();
+                for (JSObject o : kids.values()) out.put(o);
+                JSObject r = new JSObject();
+                r.put("files", out);
+                r.put("duplicates", dup[0]);
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject("nao consegui listar a pasta: " + e.getMessage());
+            }
+        });
+    }
+
+    /** le um pedaco de um arquivo da pasta pelo nome (base64); devolve tambem tamanho e modificado */
+    @PluginMethod
+    public void safRead(final PluginCall call) {
+        final String s = call.getString("uri");
+        final String name = call.getString("name");
+        final long off = (long) Math.floor(call.getDouble("off", 0.0));
+        final int len = call.getInt("len", 0);
+        SAF.execute(() -> {
+            InputStream in = null;
+            try {
+                if (s == null || name == null || len <= 0 || len > 6 * 1024 * 1024) throw new Exception("pedido invalido");
+                Uri tree = Uri.parse(s);
+                JSObject doc = safChildren(tree, null).get(name);
+                if (doc == null) throw new Exception("arquivo nao encontrado na pasta: " + name);
+                in = getContext().getContentResolver().openInputStream(safDocUri(tree, doc.getString("docId")));
+                if (in == null) throw new Exception("nao consegui abrir " + name);
+                long skip = off;
+                while (skip > 0) {
+                    long n = in.skip(skip);
+                    if (n <= 0) {
+                        if (in.read() < 0) break;
+                        n = 1;
+                    }
+                    skip -= n;
+                }
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[65536];
+                int want = len;
+                while (want > 0) {
+                    int n = in.read(buf, 0, Math.min(buf.length, want));
+                    if (n < 0) break;
+                    bo.write(buf, 0, n);
+                    want -= n;
+                }
+                JSObject r = new JSObject();
+                r.put("data", Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP));
+                r.put("size", doc.optLong("size", -1));
+                r.put("modified", doc.optLong("modified", 0));
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject(String.valueOf(e.getMessage()));
+            } finally {
+                try {
+                    if (in != null) in.close();
+                } catch (Exception e) {
+                    // ignora
+                }
+            }
+        });
+    }
+
+    private static String safMime(String name) {
+        String e = ext(name);
+        if (e.equals("json")) return "application/json";
+        if (e.equals("txt")) return "text/plain";
+        if (e.equals("jpg") || e.equals("jpeg")) return "image/jpeg";
+        if (e.equals("png")) return "image/png";
+        if (e.equals("webp")) return "image/webp";
+        if (e.equals("gif")) return "image/gif";
+        if (e.equals("mp3")) return "audio/mpeg";
+        if (e.equals("m4a")) return "audio/mp4";
+        if (e.equals("ogg") || e.equals("opus")) return "audio/ogg";
+        if (e.equals("wav")) return "audio/wav";
+        if (e.equals("aac")) return "audio/aac";
+        if (e.equals("flac")) return "audio/flac";
+        return "application/octet-stream";
+    }
+
+    /**
+     * escreve um arquivo na pasta pelo nome (base64). append=false cria ou trunca o existente
+     * (sem duplicar); append=true continua do fim, para arquivos grandes em pedacos.
+     */
+    @PluginMethod
+    public void safWrite(final PluginCall call) {
+        final String s = call.getString("uri");
+        final String name = call.getString("name");
+        final String data = call.getString("data");
+        final boolean append = Boolean.TRUE.equals(call.getBoolean("append", false));
+        SAF.execute(() -> {
+            OutputStream out = null;
+            try {
+                if (s == null || name == null || data == null) throw new Exception("pedido invalido");
+                if (name.contains("/") || name.contains("\\")) throw new Exception("nome de arquivo invalido");
+                Uri tree = Uri.parse(s);
+                ContentResolver cr = getContext().getContentResolver();
+                JSObject doc = safChildren(tree, null).get(name);
+                Uri docUri;
+                if (doc != null) {
+                    docUri = safDocUri(tree, doc.getString("docId"));
+                } else {
+                    if (append) throw new Exception("arquivo sumiu da pasta no meio da escrita: " + name);
+                    String treeDoc = DocumentsContract.getTreeDocumentId(tree);
+                    docUri = DocumentsContract.createDocument(cr, safDocUri(tree, treeDoc), safMime(name), name);
+                    if (docUri == null) throw new Exception("o Drive nao deixou criar " + name + " nessa pasta");
+                }
+                byte[] bytes = Base64.decode(data, Base64.DEFAULT);
+                try {
+                    out = cr.openOutputStream(docUri, append ? "wa" : "wt");
+                } catch (Exception e) {
+                    if (append) throw new Exception("a pasta nao aceita continuar o arquivo " + name + ": " + e.getMessage());
+                    out = cr.openOutputStream(docUri, "w");
+                }
+                if (out == null) throw new Exception("nao consegui abrir " + name + " para escrever");
+                out.write(bytes);
+                out.flush();
+                out.close();
+                out = null;
+                JSObject r = new JSObject();
+                r.put("name", name);
+                r.put("written", bytes.length);
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject(String.valueOf(e.getMessage()));
+            } finally {
+                try {
+                    if (out != null) out.close();
+                } catch (Exception e) {
+                    // ignora
+                }
+            }
+        });
+    }
+
+    /** apaga todos os documentos com esse nome na pasta (inclui duplicados) */
+    @PluginMethod
+    public void safDelete(final PluginCall call) {
+        final String s = call.getString("uri");
+        final String name = call.getString("name");
+        SAF.execute(() -> {
+            try {
+                if (s == null || name == null) throw new Exception("pedido invalido");
+                Uri tree = Uri.parse(s);
+                String treeDoc = DocumentsContract.getTreeDocumentId(tree);
+                Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeDoc);
+                Cursor c = getContext().getContentResolver().query(children, new String[] {
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME }, null, null, null);
+                int deleted = 0;
+                if (c != null) {
+                    try {
+                        while (c.moveToNext()) {
+                            if (name.equals(c.getString(1))) {
+                                try {
+                                    if (DocumentsContract.deleteDocument(getContext().getContentResolver(), safDocUri(tree, c.getString(0)))) deleted++;
+                                } catch (Exception e) {
+                                    // tenta os outros
+                                }
+                            }
+                        }
+                    } finally {
+                        c.close();
+                    }
+                }
+                JSObject r = new JSObject();
+                r.put("deleted", deleted);
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
         });
     }
 }
