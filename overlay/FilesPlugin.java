@@ -438,7 +438,7 @@ public class FilesPlugin extends Plugin {
        O app guarda a permissao persistente da pasta e le/escreve arquivos pelo nome,
        sem login e sem duplicar: se ja existe arquivo com o nome, ele e truncado e reescrito. */
 
-    private static final ExecutorService SAF = Executors.newFixedThreadPool(6);
+    private static final ExecutorService SAF = Executors.newFixedThreadPool(12);
 
     /* cache da listagem da pasta: com ~10 mil midias, listar tudo a cada escrita
        era o maior gargalo. Escrita/leitura usam o cache; safList forca atualizar. */
@@ -714,8 +714,11 @@ public class FilesPlugin extends Plugin {
                 }
                 Uri tree = Uri.parse(s);
                 ContentResolver cr = getContext().getContentResolver();
+                /* Nao forcar listagem aqui: arquivo novo nao esta no cache e forcar
+                   relistava a pasta inteira (~10 mil arquivos) a CADA upload,
+                   serializando tudo. O cache vem da listagem do inicio da
+                   sincronizacao e ganha cada arquivo criado. */
                 JSObject doc = safChildrenCached(tree, false).get(name);
-                if (doc == null) doc = safChildrenCached(tree, true).get(name);
                 Uri docUri;
                 if (doc != null) {
                     docUri = safDocUri(tree, doc.getString("docId"));

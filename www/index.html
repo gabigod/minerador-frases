@@ -4340,7 +4340,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.20-0600'; let NATVER='';
+const APPVER='2026.12.21-1923'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -8917,18 +8917,24 @@ function drivePreviewText(info){
 function driveHashBytes(u){ let h1=0x811c9dc5,h2=0x01000193; for(let i=0;i<u.length;i++){ const c=u[i];
   h1=Math.imul(h1^c,0x01000193)>>>0; h2=Math.imul(h2+(c<<1),0x85ebca6b)>>>0 } return 'b'+h1.toString(36)+'-'+h2.toString(36)+'-'+u.length }
 /* pool com recuo: se o provider reclamar, diminui a concorrencia em vez de falhar tudo */
-async function drivePool(items,limit,worker){
-  let idx=0,active=0,cur=Math.max(1,limit),done=0,failed=0; const errors=[];
+async function drivePool(items,limit,worker,onBackoff){
+  let idx=0,active=0,cur=Math.max(1,limit),done=0,failed=0,okRun=0; const errors=[];
   await new Promise(resolve=>{
     const pump=()=>{ while(active<cur&&idx<items.length){ const it=items[idx++]; active++;
-      Promise.resolve().then(()=>worker(it)).then(()=>{done++}).catch(e=>{failed++;errors.push(e);
-        if(cur>1)cur=Math.max(1,Math.floor(cur/2));}).finally(()=>{active--;pump()}); }
+      Promise.resolve().then(()=>worker(it)).then(()=>{done++;okRun++;
+        if(cur<limit&&okRun>=cur*2){cur++;okRun=0} /* recupera a concorrencia */
+      }).catch(e=>{failed++;errors.push(e);okRun=0;
+        const m=String(e&&e.message||e);
+        /* recuo so em erro do provider/rede, nunca definitivo: era isso que
+           derrubava o pool para 1 em 1 e nao voltava mais */
+        if(/drive|provider|concurr|rate|429|503|timeout|timed out|busy|unavailable|network|fetch/i.test(m)&&cur>2){
+          cur=Math.max(2,Math.floor(cur/2)); if(onBackoff)onBackoff(cur,m); }
+      }).finally(()=>{active--;pump()}); }
       if(idx>=items.length&&active===0)resolve(); };
     pump(); if(!items.length)resolve();
   });
   return {done,failed,errors,limit:cur};
 }
-
 /* presenca na pasta conta: arquivo la com o mesmo tamanho = ja enviado, mesmo
    sem entrada no indice (fechar o app antes do checkpoint nao reenvia) */
 function driveMediaClassify(name,localSize,manifest,present,localReg){
@@ -9067,7 +9073,7 @@ async function driveMediaSync(listing,report,manual){
       let lastProg=0,failedUp=0;
       const prog=()=>{ const now=Date.now(); if(now-lastProg<500)return; lastProg=now;
         driveStatus('Enviando mídias para o Drive… '+(up+failedUp).toLocaleString('pt-BR')+' de '+queue.length.toLocaleString('pt-BR')+' · '+driveFmtBytes(doneBytes)+' de '+driveFmtBytes(totalBytes)+' · '+already.toLocaleString('pt-BR')+' já estavam lá'); };
-      const res=await drivePool(queue,6,async q=>{
+      const res=await drivePool(queue,12,async q=>{
         const local=await anMediaGet(q.name); if(!local)throw new Error('mídia sumiu do aparelho: '+q.name);
         const bytes=local instanceof Blob?new Uint8Array(await local.arrayBuffer()):local;
         const file=DRIVE_FILES.media(q.name);
@@ -9079,13 +9085,14 @@ async function driveMediaSync(listing,report,manual){
         doneBytes+=bytes.length; sinceFlush++; bytesSinceFlush+=bytes.length;
         if(sinceFlush>=100||bytesSinceFlush>=32*1024*1024)flushManifest();
         prog();
-      });
+      },(cur,m)=>{ report.push('Drive pediu para ir mais devagar: agora '+cur+' por vez ('+String(m).slice(0,80)+')');
+        driveStatus('Drive pediu para ir mais devagar: agora '+cur+' arquivos por vez. Motivo: '+String(m).slice(0,100)); });
       failedUp=res.failed;
       await flushManifest(); await DRV.flushLocal();
       if(failedUp)report.push(failedUp+' mídia(s) não subiram agora e ficam para a próxima sincronização');
     }
   }
-  const dlRes=await drivePool(toDownload,6,async name=>{
+  const dlRes=await drivePool(toDownload,12,async name=>{
     const entry=manifest[name];
     if(entry.size>MAX){ big++; return; }
     if(driveWifiOnly()&&!(await driveOnWifi())){ deferred++; return; }
