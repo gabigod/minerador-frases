@@ -4356,7 +4356,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.24-1552'; let NATVER='';
+const APPVER='2026.12.24-1610'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -10038,28 +10038,45 @@ function plainField(env,t){
   if(env.ACX&&env.ACX.stripHtml)return env.ACX.stripHtml(String(t==null?'':t));
   return String(t==null?'':t).replace(/<[^>]*>/g,'').replace(/\[sound:[^\]]*\]/g,'').trim();
 }
+const clampInt=(v,lo,hi)=>{ v=Math.trunc(+v||0); return v<lo?lo:v>hi?hi:v };
+const secsInt=v=>{ v=Math.trunc(+v||0); if(v>1e11)v=Math.floor(v/1000); return clampInt(v,0,2147483647) };
 function noteRow(env,col,n,usn){
   const m=col.models.get(n.mid), k=m?m.flds.length:n.flds.length;
-  const f=n.flds.slice(0,k); while(f.length<k)f.push('');
-  const sf=plainField(env,f[m?Math.min(m.sortf|0,k-1):0]);
-  const sfld=/^\s*-?\d+\s*$/.test(sf)?sf.trim():sf;
-  const csum=parseInt(sha1Text(plainField(env,f[0])).slice(0,8),16);
-  return [n.id,n.guid,n.mid,n.mod|0,usn,n.tags&&n.tags.length?' '+n.tags.join(' ')+' ':'',f.join('\x1f'),sfld,csum,n.flags|0,n.data||''];
+  const f=n.flds.slice(0,k).map(x=>String(x==null?'':x)); while(f.length<k)f.push('');
+  /* Protocolo oficial (rslib NoteEntry): sfld e csum são String e vão
+     SEMPRE vazios no chunk — o servidor recalcula ao gravar. Mandar csum
+     numérico (como na build 252) faz o serde do servidor recusar o
+     applyChunk inteiro com HTTP 400. No banco local sfld/csum continuam
+     calculados normalmente (buildLegacyDb). */
+  return [+n.id,String(n.guid||''),+n.mid,secsInt(n.mod),usn|0,
+    n.tags&&n.tags.length?' '+n.tags.map(String).join(' ')+' ':'',f.join('\x1f'),'','',
+    clampInt(n.flags,0,4294967295),String(n.data||'')];
 }
 function noteFromRow(r){
   return {id:r[0],guid:r[1],mid:r[2],mod:r[3]|0,usn:r[4],tags:String(r[5]||'').trim().split(/\s+/).filter(Boolean),
     flds:String(r[6]==null?'':r[6]).split('\x1f'),flags:r[9]|0,data:r[10]||'',_t:0};
 }
 function cardRow(c,usn){
-  return [c.id,c.nid,c.did,c.ord|0,c.mod|0,usn,c.type|0,c.queue|0,c.due|0,c.ivl|0,c.factor|0,c.reps|0,c.lapses|0,
-    c.left|0,c.odue|0,c.odid|0,c.flags|0,JSON.stringify(c.data||{})];
+  /* Tipos do CardEntry oficial: ord/factor u16, ivl/reps/lapses/left u32,
+     flags u8, type/queue enums. Valor fora da faixa (ex.: ivl negativo de
+     learning antigo) também derruba o applyChunk com 400, então satura. */
+  const due=+c.due||0;
+  return [+c.id,+c.nid,+c.did,clampInt(c.ord,0,65535),secsInt(c.mod),usn|0,
+    clampInt(c.type,0,3),clampInt(c.queue,-3,4),
+    clampInt(due>2147483647?Math.floor(due/1000):due,-2147483648,2147483647),
+    clampInt(c.ivl,0,4294967295),clampInt(c.factor,0,65535),
+    clampInt(c.reps,0,4294967295),clampInt(c.lapses,0,4294967295),
+    clampInt(c.left,0,4294967295),clampInt(c.odue,-2147483648,2147483647),+c.odid||0,
+    clampInt(c.flags,0,255),typeof c.data==='string'?c.data:JSON.stringify(c.data||{})];
 }
 function cardFromRow(r){
   let data={}; try{ data=JSON.parse(r[17]||'{}')||{} }catch(e){} if(typeof data!=='object')data={};
   return {id:r[0],nid:r[1],did:r[2],ord:r[3]|0,mod:r[4]|0,usn:r[5],type:r[6]|0,queue:r[7]|0,due:r[8]|0,ivl:r[9]|0,
     factor:r[10]|0,reps:r[11]|0,lapses:r[12]|0,left:r[13]|0,odue:r[14]|0,odid:r[15]|0,flags:r[16]|0,data,_t:0};
 }
-const revRow=(r,usn)=>[r.id,r.cid,usn,r.ease|0,r.ivl|0,r.lastIvl|0,r.factor|0,r.time|0,r.type|0];
+const revRow=(r,usn)=>[+r.id,+r.cid,usn|0,clampInt(r.ease,0,255),
+  clampInt(r.ivl,-2147483648,2147483647),clampInt(r.lastIvl,-2147483648,2147483647),
+  clampInt(r.factor,0,4294967295),clampInt(r.time,0,4294967295),clampInt(r.type,0,5)];
 const revFromRow=r=>({id:r[0],cid:r[1],usn:r[2],ease:r[3]|0,ivl:r[4]|0,lastIvl:r[5]|0,factor:r[6]|0,time:r[7]|0,type:r[8]|0});
 function deckFromLegacy(j,usn){
   const t=k=>(Array.isArray(j[k])?j[k]:[0,0]);
@@ -10358,8 +10375,8 @@ function createClient(env){
       if(!batches.length)batches.push([]);
       for(let bi=0;bi<batches.length;bi++){
         checkCancel(report);
-        const chunk={done:bi===batches.length-1,revlog:[],cards:[],notes:[]};
-        for(const [k,row] of batches[bi])chunk[k].push(row);
+        const chunk={done:bi===batches.length-1};
+        for(const [k,row] of batches[bi])(chunk[k]=chunk[k]||[]).push(row);
         await syncCall('applyChunk',{chunk});
         for(const [k,,obj] of batches[bi]){
           obj.usn=serverUsn;
