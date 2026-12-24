@@ -986,7 +986,6 @@ public class FilesPlugin extends Plugin {
     }
 
     @PluginMethod
-    @PluginMethod
     public void safCancel(final PluginCall call) {
         SAF_CANCEL = true;
         call.resolve(new JSObject());
