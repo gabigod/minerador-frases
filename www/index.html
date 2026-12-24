@@ -4356,7 +4356,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.24-1625'; let NATVER='';
+const APPVER='2026.12.24-1640'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -10144,6 +10144,18 @@ function createClient(env){
   const checkCancel=rep=>{ if(env.isCancelled&&env.isCancelled())throw new AWCancel(rep) };
   let state=null, session='', report=null;
   const saveState=async()=>{ await env.setState(clone(state)) };
+  /* Coleção e mídia têm estados separados: assim que a coleção sincroniza,
+     o estado dela (USN/lastSync/everSynced) é gravado na hora, mesmo que a
+     mídia falhe depois. Sem isso, a próxima tentativa reenviava mudanças já
+     aplicadas no servidor e tomava HTTP 409 no applyChunk. */
+  const markCollectionSynced=async()=>{
+    state.everSynced=true;
+    state.colLastSyncMs=state.lastSyncMs||nowMs();
+    state.lastSyncMs=state.colLastSyncMs;
+    state.mediaPending=true;
+    if(report)report.collectionSynced=true;
+    await saveState();
+  };
   function endpoint(){ return (state&&state.endpoint)||DEF_ENDPOINT }
   async function rawHttp(url,headers,body){
     checkCancel(report);
@@ -10338,25 +10350,39 @@ function createClient(env){
       mergeChanges(work,serverChanges,serverUsn,lastSyncMs);
       /* baixar notas/cartões/revisões em pedaços */
       const revIds=new Set(work.revlog.map(r=>r.id));
+      const revById=new Map(work.revlog.map(r=>[r.id,r]));
       let downNotes=0,downCards=0,downRev=0,guard=0; const downNoteIds=new Set(),downCardIds=new Set();
+      /* O que já está igual no servidor (ex.: aplicado numa tentativa anterior
+         que falhou depois, na mídia) não sobe de novo: reenviar o mesmo lote
+         é o que gerava o conflito 409. */
+      const alreadyNoteIds=new Set(),alreadyCardIds=new Set(),alreadyRevIds=new Set();
+      const noteSame=(cur,r)=>{ const a=noteRow(env,work,cur,0);
+        return a[1]===r[1]&&a[2]===r[2]&&a[5]===r[5]&&a[6]===r[6]&&a[9]===r[9]&&a[10]===r[10] };
+      const cardSame=(cur,r)=>{ const a=cardRow(cur,0);
+        for(const i of [1,2,3,6,7,8,9,10,11,12,13,14,15,16])if(a[i]!==r[i])return false;
+        try{ return JSON.stringify(JSON.parse(a[17]||'{}'))===JSON.stringify(JSON.parse(r[17]||'{}')) }
+        catch(e){ return a[17]===r[17] } };
       for(;;){
         checkCancel(report);
         if(++guard>100000)throw new Error('o AnkiWeb mandou pedaços demais');
         const chunk=await syncCall('chunk',{});
         for(const r of (chunk&&chunk.notes)||[]){
           const cur=work.notes.get(r[0]);
+          if(cur&&noteSame(cur,r)){ work.notes.set(r[0],noteFromRow(r)); alreadyNoteIds.add(r[0]); continue }
           if(cur&&(mergeFirst||isDirty(cur,lastSyncMs))&&(cur.mod|0)>(r[3]|0))continue; /* o daqui é mais novo: sobe depois */
           if(work.graves['n'+r[0]]&&!cur)continue;
           work.notes.set(r[0],noteFromRow(r)); downNotes++; downNoteIds.add(r[0]);
         }
         for(const r of (chunk&&chunk.cards)||[]){
           const cur=work.cards.get(r[0]);
+          if(cur&&cardSame(cur,r)){ work.cards.set(r[0],cardFromRow(r)); alreadyCardIds.add(r[0]); continue }
           if(cur&&(mergeFirst||isDirty(cur,lastSyncMs))&&(cur.mod|0)>(r[4]|0))continue;
           if(work.graves['c'+r[0]]&&!cur)continue;
           work.cards.set(r[0],cardFromRow(r)); downCards++; downCardIds.add(r[0]);
         }
         for(const r of (chunk&&chunk.revlog)||[]){
-          if(revIds.has(r[0]))continue;
+          if(revIds.has(r[0])){ alreadyRevIds.add(r[0]);
+            const lr=revById.get(r[0]); if(lr)lr.usn=serverUsn; continue }
           revIds.add(r[0]); work.revlog.push(revFromRow(r)); downRev++;
         }
         if(downNotes+downCards)status('Baixando do AnkiWeb… '+downNotes.toLocaleString('pt-BR')+' notas, '+downCards.toLocaleString('pt-BR')+' cartões');
@@ -10365,9 +10391,11 @@ function createClient(env){
       work.revlog.sort((a,b)=>a.id-b.id);
       /* subir notas/cartões/revisões pendentes, lotes de 250 */
       /* recalcula depois de baixar: o que o servidor tinha mais novo já entrou e não volta */
-      const upNotesList=[...work.notes.values()].filter(n=>mergeFirst?(dirtyNotes.some(d=>d.id===n.id)&&!downNoteIds.has(n.id)):isDirty(n,lastSyncMs));
-      const upCardsList=[...work.cards.values()].filter(c=>work.notes.has(c.nid)&&(mergeFirst?(dirtyCards.some(d=>d.id===c.id)&&!downCardIds.has(c.id)):isDirty(c,lastSyncMs)));
-      const upRevList=work.revlog.filter(r=>mergeFirst?dirtyRev.some(d=>d.id===r.id&&r.usn!==serverUsn):(r.usn==null||r.usn===-1));
+      const upNotesList=[...work.notes.values()].filter(n=>!alreadyNoteIds.has(n.id)&&(mergeFirst?(dirtyNotes.some(d=>d.id===n.id)&&!downNoteIds.has(n.id)):isDirty(n,lastSyncMs)));
+      const upCardsList=[...work.cards.values()].filter(c=>work.notes.has(c.nid)&&!alreadyCardIds.has(c.id)&&(mergeFirst?(dirtyCards.some(d=>d.id===c.id)&&!downCardIds.has(c.id)):isDirty(c,lastSyncMs)));
+      const upRevList=work.revlog.filter(r=>!alreadyRevIds.has(r.id)&&(mergeFirst?dirtyRev.some(d=>d.id===r.id&&r.usn!==serverUsn):(r.usn==null||r.usn===-1)));
+      if(alreadyNoteIds.size||alreadyCardIds.size||alreadyRevIds.size)
+        report.alreadyOnServer=(report.alreadyOnServer||0)+alreadyNoteIds.size+alreadyCardIds.size+alreadyRevIds.size;
       const upQueue=[
         ...upNotesList.map(n=>['notes',noteRow(env,work,n,serverUsn),n]),
         ...upCardsList.map(c=>['cards',cardRow(c,serverUsn),c]),
@@ -10407,8 +10435,7 @@ function createClient(env){
       await env.saveCol(work);
       state.colUsn=serverUsn+1; state.scm=meta.scm; state.mod=newMod; state.ls=newMod;
       state.lastSyncMs=Math.max(nowMs(),...[...work.notes.values(),...work.cards.values()].map(o=>o._t||0));
-      state.everSynced=true;
-      await saveState();
+      await markCollectionSynced();
       report.mode=opts.modeLabel||(mergeFirst?'mescla':'incremental');
       report.upNotes+=upNotes; report.upCards+=upCards; report.upRev+=upRev;
       report.downNotes+=downNotes; report.downCards+=downCards; report.downRev+=downRev;
@@ -10416,6 +10443,26 @@ function createClient(env){
     }catch(e){
       if(started){ try{ await syncCall('abort',{}) }catch(x){} }
       throw e;
+    }
+  }
+
+  /* HTTP 409 = conflito de versão: a sessão foi abortada no catch do
+     incremental; relê o meta e refaz o incremental a partir do estado atual
+     do servidor. O dedupe por id/GUID/conteúdo impede duplicar o que já foi
+     aplicado. Nunca fica repetindo o mesmo lote recusado: uma retentativa só. */
+  async function incrementalRetry(col,meta,opts){
+    try{ return await incremental(col,meta,opts) }
+    catch(e){
+      if(!e||e.status!==409||!['sync/applyChunk','sync/applyChanges','sync/applyGraves'].includes(e.path))throw e;
+      report.conflict409=(report.conflict409||0)+1;
+      status('O AnkiWeb respondeu conflito (409); relendo o estado de lá e tentando de novo sem duplicar…');
+      const meta2=await syncCall('meta',{v:11,cv:CLIENT});
+      if(!meta2||meta2.cont===false)throw new Error((meta2&&meta2.msg)||'o AnkiWeb pediu para não continuar agora');
+      if(meta2.scm!==meta.scm)throw e; /* formato mudou no meio: não força */
+      if(opts&&opts.keepServerConf){
+        state.colUsn=meta2.usn|0; state.scm=meta2.scm; state.mod=meta2.mod; state.ls=meta2.mod;
+      }
+      return incremental(col,meta2,opts);
     }
   }
 
@@ -10435,8 +10482,8 @@ function createClient(env){
     col.scm=meta.scm; col.mod=meta.mod; col.ls=meta.mod; col.usn=meta.usn|0;
     await env.saveCol(col);
     state.colUsn=meta.usn|0; state.scm=meta.scm; state.mod=meta.mod; state.ls=meta.mod;
-    state.lastSyncMs=nowMs(); state.everSynced=true;
-    await saveState();
+    state.lastSyncMs=nowMs();
+    await markCollectionSynced();
     report.mode='download completo';
     report.downNotes+=col.notes.size; report.downCards+=col.cards.size;
     return col;
@@ -10560,7 +10607,9 @@ function createClient(env){
        local original continua intacta (nada foi salvo aqui ainda). */
     state.colUsn=meta.usn|0; state.scm=meta.scm; state.mod=meta.mod; state.ls=meta.mod;
     state.lastSyncMs=mergeNow-1;
-    return incremental(base,meta,{keepServerConf:true,modeLabel:'mescla'});
+    const merged=await incrementalRetry(base,meta,{keepServerConf:true,modeLabel:'mescla'});
+    state.mergedAt=nowMs(); await saveState();
+    return merged;
   }
 
   async function fullUpload(col,meta){
@@ -10583,8 +10632,8 @@ function createClient(env){
     work.scm=now; work.mod=now; work.ls=now; work.usn=colUsn;
     await env.saveCol(work);
     state.colUsn=colUsn; state.scm=now; state.mod=now; state.ls=now;
-    state.lastSyncMs=nowMs(); state.everSynced=true;
-    await saveState();
+    state.lastSyncMs=nowMs();
+    await markCollectionSynced();
     report.mode='upload completo';
     report.upNotes+=work.notes.size; report.upCards+=work.cards.size;
     return work;
@@ -10825,6 +10874,7 @@ function createClient(env){
       if(sanity!=='OK')report.mediaSanity=String(sanity);
     }catch(e){ report.mediaSanity='não conferiu ('+String(e&&e.message||e).slice(0,60)+')' }
     state.mediaUsn=Math.max(state.mediaUsn|0,serverUsn,state.mediaUsn|0);
+    state.mediaPending=false; state.mediaLastSyncMs=nowMs();
     await saveState();
   }
 
@@ -10835,6 +10885,7 @@ function createClient(env){
       bytesUp:0,bytesDown:0,t0:nowMs()};
     session=Math.floor(Math.random()*0xFFFFFFFF).toString(16).padStart(8,'0');
     state=(await env.getState())||{};
+    report.mediaResumed=!!state.mediaPending;
     state.endpoint=state.endpoint||DEF_ENDPOINT;
     state.mediaReg=state.mediaReg||{};
     /* login, se preciso (a senha só vive nesta chamada) */
@@ -10866,7 +10917,7 @@ function createClient(env){
       const v=await env.choose({title,text,options:fullOptions});
       return v;
     };
-    if(!state.everSynced){
+    if(!state.everSynced&&!state.mergedAt){ /* mescla é só na primeira vez (ou divergência real de formato, abaixo) */
       if(col)await env.backupLocal();
       if(meta.empty&&localHas){
         const ok=await env.confirm('O AnkiWeb está vazio. Enviar a coleção deste aparelho inteira para lá?\n\nGuardei uma cópia de segurança da coleção daqui antes.');
@@ -10902,8 +10953,8 @@ function createClient(env){
         /* os dois vazios */
         if(!col)work=await env.createEmpty();
         state.colUsn=meta.usn|0; state.scm=meta.scm; state.mod=meta.mod; state.ls=meta.mod;
-        state.lastSyncMs=nowMs(); state.everSynced=true;
-        await saveState();
+        state.lastSyncMs=nowMs();
+        await markCollectionSynced();
         report.mode='em dia';
       }
     }else if(meta.scm!==state.scm){
@@ -10928,16 +10979,26 @@ function createClient(env){
         Object.keys(pendingGraves(col)).some(k=>pendingGraves(col)[k].length));
       if(meta.mod===state.mod&&!localDirty){
         report.mode='em dia';
+        report.collectionAlreadySynced=true;
       }else{
         if(!col)work=await env.createEmpty(),col=work;
-        work=await incremental(col,meta,{});
+        work=await incrementalRetry(col,meta,{});
         didCollection=true;
       }
     }
     if(!work)work=await env.loadCol();
-    if(work)await mediaSync(work);
-    state.lastSyncMs=Math.max(state.lastSyncMs||0,nowMs());
-    await saveState();
+    if(work){
+      try{ await mediaSync(work) }
+      catch(e){
+        /* a coleção já ficou sincronizada e gravada; só a mídia fica pendente */
+        state.mediaPending=true;
+        try{ await saveState() }catch(x){}
+        report.mediaError=String(e&&e.message||e);
+        report.mediaPending=true;
+        e.report={...report,ms:nowMs()-report.t0};
+        throw e;
+      }
+    }
     return {...report,ms:nowMs()-report.t0};
   }
   return {sync};
@@ -11079,8 +11140,14 @@ function awFmtBytes(n){
 function awReportText(r){
   if(r.mode==='cancelado')return 'Sincronização cancelada; nada foi alterado.';
   const parts=[];
-  if(r.mode==='em dia'&&!r.upMedia&&!r.downMedia)parts.push('Já estava tudo em dia com o AnkiWeb.');
+  if(r.mediaError)parts.push('A coleção ficou sincronizada com o AnkiWeb ('+(r.mode||'incremental')+'), mas as mídias não terminaram.');
+  else if(r.mode==='em dia'&&!r.upMedia&&!r.downMedia)parts.push('Já estava tudo em dia com o AnkiWeb.');
   else parts.push('Sincronizado com o AnkiWeb ('+r.mode+').');
+  if(r.collectionAlreadySynced)parts.push('A coleção já estava sincronizada; não reenviei nada dela.');
+  if(r.mediaResumed&&!r.mediaError)parts.push('Retomei as mídias de onde tinham parado.');
+  if(r.conflict409)parts.push('O AnkiWeb respondeu conflito (409) uma vez; reli o estado de lá e completei sem duplicar.');
+  if(r.alreadyOnServer)parts.push(r.alreadyOnServer.toLocaleString('pt-BR')+' item(ns) já estavam no AnkiWeb e não foram reenviados.');
+  if(r.mediaError)parts.push('Motivo: '+r.mediaError+' Toque em sincronizar de novo para retomar só as mídias.');
   if(r.mergeImported!=null)parts.push('O AnkiWeb ficou como estava; '+r.mergeImported.toLocaleString('pt-BR')+' notas que faltavam entraram no baralho Minerador'+
     (r.mergeSkipped?' e '+r.mergeSkipped.toLocaleString('pt-BR')+' já estavam lá':'')+'.');
   if(r.upCards||r.upNotes)parts.push('Subiram '+r.upCards.toLocaleString('pt-BR')+' cartões e '+r.upNotes.toLocaleString('pt-BR')+' notas.');
@@ -11110,7 +11177,8 @@ async function awSyncNow(){
     awStatus(awReportText(r));
     if(r.mode!=='cancelado')toast('AnkiWeb sincronizado');
   }catch(e){
-    if(e&&e.awCancel)awStatus('Cancelado. O que já foi sincronizado ficou; toque de novo para continuar de onde parou.');
+    if(e&&e.report)awStatus(awReportText(e.report));
+    else if(e&&e.awCancel)awStatus('Cancelado. O que já foi sincronizado ficou; toque de novo para continuar de onde parou.');
     else awStatus('Não sincronizou: '+String(e&&e.message||e).slice(0,220));
   }finally{
     AW.busy=false;
@@ -11127,7 +11195,8 @@ async function awUi(){
     acct.hidden=!logged;
     const who=$('#awWho');
     if(who)who.textContent=logged?('Conta: '+(st.email||'')+
-      (st.lastSyncMs?' · última sincronização '+new Date(st.lastSyncMs).toLocaleString('pt-BR'):'')):'';
+      ((st.colLastSyncMs||st.lastSyncMs)?' · última sincronização da coleção '+new Date(st.colLastSyncMs||st.lastSyncMs).toLocaleString('pt-BR'):'')+
+      (st.mediaPending?' · mídias pendentes':'')):'';
   }
   const rb=$('#awRestore');
   if(rb)rb.hidden=!lsGet('mf-aw-backup-at',0);
