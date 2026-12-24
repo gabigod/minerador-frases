@@ -4340,7 +4340,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.24-1120'; let NATVER='';
+const APPVER='2026.12.24-1319'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -8872,10 +8872,12 @@ async function anUploadBaseT(T,kind){
 }
 // troca a coleção local pela base remota e reaplica os eventos locais que ela ainda não tem
 async function anAdoptBaseT(T,meta){
-  let txt=''; const names=await T.list();
+  let txt='';
   for(let k=0;k<meta.parts;k++){ const nm=T.baseName(meta.baseId,k,meta.parts);
-    if(!names.has(nm))throw new Error('a coleção no '+T.label+' está incompleta; nada foi alterado');
-    txt+=await T.readText(nm) }
+    let part=null;
+    try{ part=T.tryReadText?await T.tryReadText(nm):await T.readText(nm) }catch(e){ part=null }
+    if(part==null)throw new Error('a coleção no '+T.label+' está incompleta ('+nm+' não encontrado); nada foi alterado');
+    txt+=part }
   let base; try{ base=JSON.parse(await anGunzip64(txt)) }catch(e){ throw new Error('a coleção no '+T.label+' está ilegível; nada foi alterado') }
   const col=anUnpack(base); col.baseId=meta.baseId; col.baseAt=meta.at; col.incl=meta.incl||{}; anIndex(col);
   await AKN.saveQ; const old=await anAll('ev');
@@ -8894,6 +8896,11 @@ async function anSyncT(T,quiet){
   try{
     const names=await T.list();
     let meta=null;
+    if(!names.has(T.metaName)&&T.tryReadText){
+      /* listagem parcial nao pode esconder os metadados: le direto pelo nome */
+      const mt=await T.tryReadText(T.metaName);
+      if(mt!=null)names.add(T.metaName);
+    }
     if(names.has(T.metaName)){ try{ meta=JSON.parse(await T.readText(T.metaName)) }catch(e){ throw new Error('metadados do Anki do outro aparelho ilegíveis; nada foi enviado para não sobrescrever') }
       if(!meta||!meta.baseId)throw new Error('metadados do Anki do outro aparelho ilegíveis; nada foi enviado para não sobrescrever') }
     const col=AKN.col;
@@ -8966,7 +8973,9 @@ function drivePreviewText(info){
   const parts=[];
   if(info.backupAt)parts.push('Backup de '+String(info.backupAt).slice(0,10)+' ('+(info.words||0)+' palavras, '+(info.cards||0)+' frases salvas)');
   if(info.anki)parts.push('Anki: coleção de '+(info.ankiAt?new Date(info.ankiAt).toLocaleDateString('pt-BR'):'outro aparelho')+(info.events?' + '+info.events+' modificações':''));
-  if(info.media)parts.push(info.media+' mídias (fotos/áudios)');
+  if(info.media)parts.push(info.media+' mídias (fotos/áudios)'+(info.mediaListed!=null?' — '+info.mediaListed+' vista(s) na pasta, '+info.mediaIndex+' no índice':''));
+  if(info.partial)parts.push('A listagem da pasta veio parcial ('+info.listed+' arquivos listados): vou usar o índice e buscar cada arquivo pelo nome.');
+  if(info.dup)parts.push('Há '+info.dup+' arquivo(s) duplicado(s) na pasta; uso o mais recente de cada um.');
   return parts.length?parts.join('\n'):'Nada do Minerador nessa pasta ainda.';
 }
 function driveHashBytes(u){ let h1=0x811c9dc5,h2=0x01000193; for(let i=0;i<u.length;i++){ const c=u[i];
@@ -9007,8 +9016,10 @@ function driveMediaClassify(name,localSize,manifest,present,localReg){
   let pres=present?(present.get(file)||present.get(driveNameKey(file))||present.get(alt)||present.get(driveNameKey(alt))):null;
   let presFile=(pres&&pres.name)||file;
   const reg=(localReg||{})[name];
-  if(localSize==null){ /* sem copia local: baixa se o indice e a pasta tem */
-    return (e&&pres)?{act:'download',file:presFile}:{act:'none',file:presFile}; }
+  if(localSize==null){ /* sem copia local: baixa se o indice conhece OU se a
+       midia esta fisicamente na pasta (listada), mesmo sem entrada no indice.
+       Fora da listagem parcial, o nativo busca o arquivo pelo nome. */
+    return (e||pres)?{act:'download',file:presFile}:{act:'none',file:presFile}; }
   if(pres&&pres.size===localSize){
     if(e&&e.file===presFile&&e.size===localSize)return {act:'skip',file:presFile};
     return {act:'rebuild',file:presFile,entry:{file:presFile,size:localSize,hash:(reg&&reg.size===localSize&&reg.hash)||(e&&e.hash)||'',at:(reg&&reg.at)||Date.now()}}; }
@@ -9090,6 +9101,48 @@ function driveManifestTrusted(manifest,present,folderReg){
     if(listed.has(driveNameKey(f))||listed.has(driveNameKey('minerador-media-'+n)))hits++; }
   return hits>=50&&hits>=listed.size*0.5;
 }
+/* restauracao: o que da para baixar e a UNIAO do indice com o que esta
+   fisicamente na pasta (minerador-media-* listado). Indice pequeno (4) com
+   987 midias na pasta nao pode virar "faltam 0"; indice grande (10.142) com
+   listagem parcial (955) tambem nao pode esconder o resto. */
+function driveMediaNameFromFile(file){
+  const n=String(file||'');
+  if(!/^minerador-media-/.test(n)||n===DRIVE_FILES.mediaManifest)return null;
+  let t=n.slice('minerador-media-'.length);
+  try{ t=decodeURIComponent(t) }catch(e){}
+  return t.normalize?t.normalize('NFC'):t;
+}
+function driveRestoreEntries(manifest,present){
+  const out=new Map();
+  for(const name of Object.keys(manifest||{})){
+    const e=manifest[name]||{};
+    out.set(name,{name,file:e.file||DRIVE_FILES.media(name),
+      size:e.size!=null?e.size:null,hash:e.hash||'',fromIndex:true,fromList:false});
+  }
+  for(const f of (present?present.values():[])){
+    const name=driveMediaNameFromFile(f&&f.name);
+    if(!name)continue;
+    const old=out.get(name);
+    if(old){ old.fromList=true; old.file=f.name; /* nome real que a pasta listou */
+      if(old.size==null&&f.size>=0)old.size=f.size; }
+    else out.set(name,{name,file:f.name,size:f.size>=0?f.size:null,hash:'',
+      fromIndex:false,fromList:true});
+  }
+  return [...out.values()];
+}
+/* plano de download da restauracao: local presente com tamanho certo pula;
+   o resto baixa. localSizes: Map nome->tamanho (null = presente sem tamanho) */
+function driveRestorePlan(entries,localSizes){
+  const queue=[],already=[];
+  for(const e of entries||[]){
+    if(localSizes&&localSizes.has(e.name)){
+      const ls=localSizes.get(e.name);
+      if(ls==null||e.size==null||ls===e.size){ already.push(e); continue; }
+    }
+    queue.push(e);
+  }
+  return {queue,already};
+}
 /*DRIVE-PURE-END*/
 const DRV={busy:false,timer:null,lastErr:'',sent:0,recv:0};
 const driveFmtBytes=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(n<10240?1:0).replace('.',',')+' KB':(n/1048576).toFixed(n<10485760?1:0).replace('.',',')+' MB';
@@ -9133,6 +9186,83 @@ async function driveReadBytes(name,sizeHint){
   return out;
 }
 const driveReadText=async name=>new TextDecoder('utf-8').decode(await driveReadBytes(name));
+/* ler direto pelo nome, sem depender da listagem parcial (~955 de ~10.600):
+   o nativo busca o arquivo no provider quando ele nao esta no cache.
+   Devolve null so quando o arquivo nao existe; outro erro sobe. */
+async function driveTryReadText(name){
+  try{ return await driveReadText(name) }
+  catch(e){ if(/não encontrado|nao encontrado|not found/i.test(String(e&&e.message||e)))return null; throw e }
+}
+const b64Bytes=b64=>{ const bin=atob(b64||''); const u=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i); return u };
+/* baixa as midias da restauracao (uniao indice + pasta fisica): ja presente
+   com tamanho certo nao baixa de novo; lote pela ponte como o upload;
+   erro num arquivo nao derruba os outros e o relatorio diz os motivos. */
+async function driveDownloadMedia(entries,report){
+  const MAX=64*1024*1024;
+  let localKeys=new Set();
+  try{ const ks=await tx('kv','readonly',st=>st.getAllKeys());
+    for(const k of ks||[])if(typeof k==='string'&&k.startsWith('anm:'))localKeys.add(k.slice(4)); }catch(e){}
+  const localSizes=new Map();
+  await drivePool([...localKeys].filter(n=>entries.some(e=>e.name===n)),24,async name=>{
+    let sz=null; try{ const v=await anMediaGet(name);
+      sz=v==null?null:(v instanceof Blob?v.size:v.length); }catch(e){}
+    if(sz!=null)localSizes.set(name,sz); else localSizes.set(name,null);
+  });
+  const plan=driveRestorePlan(entries,localSizes);
+  const queue=plan.queue.filter(e=>!(e.size>MAX));
+  const big=plan.queue.length-queue.length;
+  let down=0,failed=0; const reasons=[],downloaded=[];
+  const totalBytes=queue.reduce((a,e)=>a+(e.size||0),0);
+  let doneBytes=0; const t0=Date.now(),times=[]; let lastProg=0;
+  const prog=()=>{ const now=Date.now(); if(now-lastProg<500)return; lastProg=now;
+    while(times.length&&now-times[0]>60000)times.shift();
+    const perMin=times.length>=5?Math.round(times.length*60000/Math.max(1000,now-times[0])):0;
+    driveStatus('Baixando mídias do Drive… '+(down+failed).toLocaleString('pt-BR')+' de '+queue.length.toLocaleString('pt-BR')
+      +(totalBytes?' · '+driveFmtBytes(doneBytes)+' de '+driveFmtBytes(totalBytes):'')
+      +(perMin?' · '+perMin.toLocaleString('pt-BR')+' arquivos/min':'')
+      +' · '+plan.already.length.toLocaleString('pt-BR')+' já estavam no aparelho'); };
+  const storeOne=async(e,bytes)=>{
+    if(e.size!=null&&bytes.length!==e.size)throw new Error('veio com tamanho diferente ('+bytes.length+' de '+e.size+')');
+    if(e.hash&&driveHashBytes(bytes)!==e.hash&&driveHash(bytesB64(bytes))!==e.hash)
+      throw new Error('veio diferente do índice');
+    const mime=anSniffMime(bytes,e.name);
+    await tx('kv','readwrite',st=>st.put({mime,blob:new Blob([bytes],{type:mime})},'anm:'+e.name));
+    RVM.url.delete(e.name); RVM.miss.delete(e.name);
+    down++; downloaded.push(e.name); doneBytes+=bytes.length; times.push(Date.now()); DRV.recv+=bytes.length; prog();
+  };
+  const failOne=(e,err)=>{ failed++;
+    if(reasons.length<3)reasons.push(e.name+': '+String(err&&err.message||err).slice(0,90)); prog(); };
+  if(queue.length&&driveWifiOnly()&&!(await driveOnWifi())){
+    report.push(queue.length.toLocaleString('pt-BR')+' mídia(s) esperando Wi-Fi para baixar');
+    return {down:0,already:plan.already.length,failed:0,deferred:queue.length,big,reasons,downloaded};
+  }
+  const canBatch=(()=>{ try{ const P=FILESP(); return P&&typeof P.safReadMany==='function' }catch(e){ return false } })();
+  let idx=0;
+  while(idx<queue.length){
+    const items=[]; let sum=0;
+    while(idx<queue.length&&items.length<24&&sum<12*1024*1024){
+      const e=queue[idx++]; items.push(e); sum+=e.size||262144; }
+    let results=null;
+    if(canBatch&&items.every(e=>(e.size||0)<=12*1024*1024)){
+      try{ const r=await safCall('safReadMany',{uri:driveUri(),files:items.map(e=>e.file)});
+        results=r&&r.results; }catch(e){ results=null; }
+    }
+    if(results){
+      const byName=new Map(results.map(r=>[r.name,r]));
+      for(const e of items){ const r=byName.get(e.file);
+        if(r&&r.ok){ try{ await storeOne(e,b64Bytes(r.data)) }catch(err){ failOne(e,err) } }
+        else failOne(e,new Error((r&&r.error)||'sem resposta do lote')); }
+    }else{
+      await drivePool(items,24,async e=>{
+        try{ await storeOne(e,await driveReadBytes(e.file)) }catch(err){ failOne(e,err) }
+      });
+    }
+  }
+  if(big)report.push(big+' mídia(s) acima de 64 MB ficaram de fora');
+  return {down,already:plan.already.length,failed,deferred:0,big,reasons,downloaded,
+    secs:Math.round((Date.now()-t0)/1000)};
+}
 async function driveWriteBytes(name,bytes){
   DRV.sent+=bytes.length;
   const CH=2*1024*1024;
@@ -9152,6 +9282,7 @@ function anDriveTransport(){
     evSeqKey:'mf-drive-ev-seq', clearDirty:false,
     async list(){ cache=await driveList(); return cache.names },
     async readText(name){ return driveReadText(name) },
+    async tryReadText(name){ return driveTryReadText(name) },
     async writeMany(obj){ for(const n of Object.keys(obj))await driveWriteText(n,obj[n]); cache=null },
     async deleteMany(names){ for(const n of names){ try{ await safCall('safDelete',{uri:driveUri(),name:n}) }catch(e){} } cache=null } };
 }
@@ -9203,17 +9334,23 @@ async function driveMediaSync(listing,report,manual,relisted){
   const queue=[],toDownload=[]; let totalBytes=0;
   /* classifica tudo: indice+presenca, presenca com mesmo tamanho (reconstrói o
      indice sem reenviar) ou registro local; so o resto entra na fila */
+  /* existencia local vem das chaves do IndexedDB, nao do tamanho conhecido:
+     aparelho vazio com indice cheio tem que BAIXAR, nao achar que ja tem */
+  let localKeys=new Set();
+  try{ const ks=await tx('kv','readonly',st=>st.getAllKeys());
+    for(const k of ks||[])if(typeof k==='string'&&k.startsWith('anm:'))localKeys.add(k.slice(4)); }catch(e){}
   await drivePool(wanted,12,async name=>{
     const e=manifest[name];
     const file=(e&&e.file)||DRIVE_FILES.media(name);
     const pres=present.get(file)||present.get(driveNameKey(file))
       ||present.get('minerador-media-'+name)||present.get(driveNameKey('minerador-media-'+name));
-    if(e&&pres&&(e.size==null||pres.size<0||pres.size===e.size)){ already++; return; }
+    const hasLocal=localKeys.has(name);
+    if(hasLocal&&e&&pres&&(e.size==null||pres.size<0||pres.size===e.size)){ already++; return; }
     /* nao ler a midia inteira so para classificar: se o registro/indice ja
        sabe o tamanho, usa ele; o conteudo so e lido na hora de enviar */
     const knownSize=(localReg[name]&&localReg[name].size!=null)?localReg[name].size:((e&&e.size!=null)?e.size:null);
-    let size=knownSize;
-    if(size==null){ let local=null; try{ local=await anMediaGet(name) }catch(err){}
+    let size=hasLocal?knownSize:null;
+    if(hasLocal&&size==null){ let local=null; try{ local=await anMediaGet(name) }catch(err){}
       size=local==null?null:(local instanceof Blob?local.size:local.length); }
     const c=driveMediaClassify(name,size,manifest,present,localReg);
     if(c.act==='skip'){ already++; return; }
@@ -9323,7 +9460,7 @@ async function driveMediaSync(listing,report,manual,relisted){
         if(canBatch){
           try{
             const r=await safCall('safWriteMany',{uri:driveUri(),
-              files:items.map(it=>({name:it.file,data:bytesB64(it.bytes)}))});
+              files:items.map(it=>({name:it.file,data:bytesB64(it.bytes),find:!!(manifest[it.q.name]||localReg[it.q.name])}))});
             results=r&&r.results;
           }catch(e){ results=null; }
         }
@@ -9365,18 +9502,15 @@ async function driveMediaSync(listing,report,manual,relisted){
       if(failedUp)report.push(failedUp+' mídia(s) não subiram agora e ficam para a próxima sincronização');
     }
   }
-  const dlRes=await drivePool(toDownload,12,async q=>{
-    const name=q.name, entry=manifest[name];
-    if(entry.size>MAX){ big++; return; }
-    if(driveWifiOnly()&&!(await driveOnWifi())){ deferred++; return; }
-    const bytes=await driveReadBytes(q.file||entry.file);
-    if(entry.hash&&driveHashBytes(bytes)!==entry.hash&&driveHash(bytesB64(bytes))!==entry.hash)throw new Error('mídia '+name+' veio diferente do índice');
-    if(entry.size!=null&&bytes.length!==entry.size)throw new Error('mídia '+name+' veio com tamanho diferente do índice');
-    const mime=anSniffMime(bytes,name);
-    await tx('kv','readwrite',st=>st.put({mime,blob:new Blob([bytes],{type:mime})},'anm:'+name));
-    RVM.url.delete(name); down++; markLocal(name,bytes.length,entry.hash||driveHashBytes(bytes));
-  });
-  if(dlRes.failed)report.push(dlRes.failed+' mídia(s) não baixaram agora e ficam para a próxima sincronização');
+  if(toDownload.length){
+    const entries=toDownload.map(q=>({name:q.name,file:q.file||manifest[q.name].file,
+      size:manifest[q.name].size!=null?manifest[q.name].size:null,hash:manifest[q.name].hash||''}));
+    const dl=await driveDownloadMedia(entries,report);
+    down=dl.down; deferred+=dl.deferred||0; big+=dl.big||0;
+    for(const e of entries)if((dl.downloaded||[]).includes(e.name))markLocal(e.name,e.size,e.hash||'');
+    if(dl.failed)report.push(dl.failed.toLocaleString('pt-BR')+' mídia(s) não baixaram agora e ficam para a próxima sincronização'
+      +(dl.reasons&&dl.reasons.length?' ('+dl.reasons.join('; ')+')':''));
+  }
   manifest=driveManifestUnion(manifest,localReg);
   if(changed||Object.keys(manifest).length>manifestBefore)
     await driveWriteText(DRIVE_FILES.mediaManifest,JSON.stringify(manifest));
@@ -9393,16 +9527,21 @@ async function driveSync(quiet,force){
     const st=await safCall('safStatus',{uri:driveUri()});
     if(!st||!st.ok)throw new Error('a pasta escolhida não está mais acessível'+(st&&st.error?' ('+st.error+')':'')+'; escolha a pasta de novo');
     const {names,dup}=await driveList();
-    // lê e valida tudo antes de escrever: leitura quebrada nunca sobrescreve
+    // lê e valida tudo antes de escrever: leitura quebrada nunca sobrescreve.
+    // Listagem parcial nao pode esconder backup/indice: le direto pelo nome.
     let remoteBackup=null;
-    if(names.has(DRIVE_FILES.backup)){
-      const txt=await driveReadText(DRIVE_FILES.backup);
+    const backupTxt=names.has(DRIVE_FILES.backup)?await driveReadText(DRIVE_FILES.backup)
+      :await driveTryReadText(DRIVE_FILES.backup);
+    if(backupTxt!=null){
+      const txt=backupTxt;
       if(!txt.trim())throw new Error('o backup na pasta do Drive veio vazio; nada foi enviado');
       try{ remoteBackup=JSON.parse(txt) }catch(e){ throw new Error('o backup na pasta do Drive está ilegível; nada foi enviado para não sobrescrever') }
       if(!remoteBackup||remoteBackup.app!=='minerador-frases')throw new Error('o arquivo minerador-backup.json da pasta não é do Minerador; nada foi enviado');
     }
-    if(names.has(DRIVE_FILES.mediaManifest)){
-      try{ JSON.parse(await driveReadText(DRIVE_FILES.mediaManifest)) }
+    const manifestTxt=names.has(DRIVE_FILES.mediaManifest)?await driveReadText(DRIVE_FILES.mediaManifest)
+      :await driveTryReadText(DRIVE_FILES.mediaManifest);
+    if(manifestTxt!=null){
+      try{ JSON.parse(manifestTxt) }
       catch(e){ throw new Error('índice de mídias do Drive ilegível; nada foi enviado') }
     }
     // Anki primeiro (base uma vez, depois só eventos); ele valida meta/eventos antes de escrever
@@ -9453,33 +9592,99 @@ function driveSchedule(){
 }
 async function driveRestore(){
   if(!driveUri()){ toast('Escolha a pasta do Drive primeiro'); return }
+  if(DRV.busy){ toast('Já estou sincronizando com o Drive'); return }
+  DRV.busy=true; DRV.recv=0;
   driveStatus('Lendo a pasta do Drive…');
   try{
-    const {names}=await driveList();
+    const listing=await driveList();
+    const {names,dup}=listing;
+    /* listagem parcial (~955 de ~10.600) nao pode esconder backup, meta nem
+       indice: le direto pelo nome (o nativo busca no provider) */
     let backup=null,meta=null,manifest=null,events=0;
-    if(names.has(DRIVE_FILES.backup)){
-      try{ backup=JSON.parse(await driveReadText(DRIVE_FILES.backup)) }catch(e){ throw new Error('o backup na pasta está ilegível; nada foi alterado') }
+    const backupTxt=await driveTryReadText(DRIVE_FILES.backup);
+    if(backupTxt!=null){
+      try{ backup=JSON.parse(backupTxt) }catch(e){ throw new Error('o backup na pasta está ilegível; nada foi alterado') }
       if(!backup||backup.app!=='minerador-frases')throw new Error('o backup na pasta não é do Minerador; nada foi alterado');
     }
-    if(names.has(DRIVE_FILES.meta)){
-      try{ meta=JSON.parse(await driveReadText(DRIVE_FILES.meta)) }catch(e){ throw new Error('metadados do Anki na pasta ilegíveis; nada foi alterado') }
+    const metaTxt=await driveTryReadText(DRIVE_FILES.meta);
+    if(metaTxt!=null){
+      try{ meta=JSON.parse(metaTxt) }catch(e){ throw new Error('metadados do Anki na pasta ilegíveis; nada foi alterado') }
     }
-    for(const n of names){ if(/^minerador-anki-ev-.+\.json$/.test(n)){
-      try{ const d=JSON.parse(await driveReadText(n)); events+=(d.events||[]).length }catch(e){ throw new Error('modificações do Anki ilegíveis ('+n+'); nada foi alterado') } } }
-    if(names.has(DRIVE_FILES.mediaManifest)){
-      try{ manifest=JSON.parse(await driveReadText(DRIVE_FILES.mediaManifest)) }catch(e){ throw new Error('índice de mídias ilegível; nada foi alterado') }
+    const evNames=new Set([...names].filter(n=>/^minerador-anki-ev-.+\.json$/.test(n)));
+    for(const dev of Object.keys((meta&&meta.incl)||{}))evNames.add(DRIVE_FILES.ev(dev));
+    for(const n of evNames){
+      const t=await driveTryReadText(n); if(t==null)continue;
+      try{ const d=JSON.parse(t); events+=(d.events||[]).length }
+      catch(e){ throw new Error('modificações do Anki ilegíveis ('+n+'); nada foi alterado') }
     }
+    const manifestTxt=await driveTryReadText(DRIVE_FILES.mediaManifest);
+    if(manifestTxt!=null){
+      try{ manifest=JSON.parse(manifestTxt) }catch(e){ throw new Error('índice de mídias ilegível; nada foi alterado') }
+    }
+    /* midias restauraveis = indice UNIAO pasta fisica listada. Indice com 4
+       e 987 midias na pasta baixa as 987; indice com 10.142 e listagem
+       parcial baixa pelo indice, buscando cada arquivo pelo nome. */
+    const entries=driveRestoreEntries(manifest||{},listing.map);
+    const mediaIndex=manifest?Object.keys(manifest).length:0;
+    const mediaListed=entries.filter(e=>e.fromList).length;
+    const partial=listing.loading||entries.length>mediaListed;
     const info={backupAt:backup&&backup.at,words:backup&&(backup.known||[]).length,cards:backup&&(backup.cards||[]).length,
-      anki:!!meta,ankiAt:meta&&meta.at,events,media:manifest?Object.keys(manifest).length:0};
-    if(!backup&&!meta){ driveStatus('Nada do Minerador nessa pasta ainda. Use “Enviar agora” para criar o backup.'); return }
-    if(!confirm('Restaurar do Drive?\n\n'+drivePreviewText(info)+'\n\nEle soma ao que já existe aqui (não apaga) e não altera chaves, servidor nem token.')){ driveStatus('Restauração cancelada.'); return }
+      anki:!!meta,ankiAt:meta&&meta.at,events,media:entries.length,mediaListed,mediaIndex,
+      partial,listed:listing.listed,dup};
+    if(!backup&&!meta&&!entries.length){
+      driveStatus('Nada do Minerador nessa pasta ainda ('+listing.listed.toLocaleString('pt-BR')+' arquivo(s) listado(s)). Use “Enviar agora” para criar o backup.');
+      return;
+    }
+    if(!confirm('Restaurar do Drive?\n\n'+drivePreviewText(info)+'\n\nEle soma ao que já existe aqui (não apaga) e não altera chaves, servidor nem token.')){
+      driveStatus('Restauração cancelada.'); return;
+    }
+    const bits=[];
     if(backup){ const imp=await importBackupData(backup,true); lsSet('mf-drive-backup-at',backup.at||'');
-      driveStatus('Backup restaurado: +'+imp.nk+' palavras, +'+imp.nc+' frases. Sincronizando o Anki…') }
-    const r=await driveSync(false,true);
-    if(r&&r.ok)toast('Restaurado do Drive');
+      bits.push('backup: +'+imp.nk+' palavras, +'+imp.nc+' frases');
+      driveStatus('Backup restaurado: +'+imp.nk+' palavras, +'+imp.nc+' frases. Sincronizando o Anki…'); }
+    if(meta){
+      try{ const r=await anSyncT(anDriveTransport(),true);
+        if(r&&r.msg)bits.push('Anki: '+r.msg.replace(/\.$/,''));
+      }catch(e){ bits.push('Anki não sincronizou: '+String(e&&e.message||e).slice(0,100)); }
+    }
+    if(entries.length){
+      const report=[];
+      const dl=await driveDownloadMedia(entries,report);
+      bits.push(...report);
+      bits.push(dl.down.toLocaleString('pt-BR')+' mídia(s) baixada(s), '
+        +dl.already.toLocaleString('pt-BR')+' já estavam no aparelho'
+        +(dl.failed?', '+dl.failed.toLocaleString('pt-BR')+' não baixaram':'')
+        +(dl.deferred?', '+dl.deferred.toLocaleString('pt-BR')+' esperando Wi-Fi':''));
+      if(dl.failed&&dl.reasons&&dl.reasons.length)
+        bits.push('motivos: '+dl.reasons.join('; '));
+      if(dl.failed&&dl.down===0&&dl.already===0)
+        bits.push('ATENÇÃO: nenhuma mídia foi encontrada de verdade na pasta — o índice pode ser de outra pasta');
+      /* registra o baixado nesta pasta e reconstrói o índice a partir do
+         confirmado (pasta fisica + baixado), sem afirmar o que nao existe */
+      if(dl.down||dl.already){
+        const regStore=driveRegStore(await driveLocalRegLoad());
+        const folderUri=driveUri();
+        regStore.folders[folderUri]=regStore.folders[folderUri]||{};
+        const reg=regStore.folders[folderUri];
+        const confirmed={};
+        for(const e of entries){
+          const okHere=(dl.downloaded||[]).includes(e.name)||e.fromList;
+          if(!okHere&&!reg[e.name])continue;
+          confirmed[e.name]={file:e.file,size:e.size,hash:e.hash||'',at:Date.now()};
+          if((dl.downloaded||[]).includes(e.name))reg[e.name]={size:e.size,hash:e.hash||'',at:Date.now()};
+        }
+        try{ await tx('kv','readwrite',st=>st.put(regStore,'drive-media-local')); }catch(e){}
+        try{ await driveWriteText(DRIVE_FILES.mediaManifest,
+          JSON.stringify(driveManifestUnion(confirmed,reg))); }catch(e){}
+      }
+    }
+    if(dup)bits.push('havia '+dup.toLocaleString('pt-BR')+' arquivo(s) duplicado(s) na pasta; usei o mais recente de cada um');
+    driveStatus('Restauração concluída às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})
+      +' · baixou '+driveFmtBytes(DRV.recv)+'. '+bits.join('; ')+'.');
+    toast('Restaurado do Drive');
   }catch(e){
-    driveStatus('Não consegui restaurar: '+String(e&&e.message||e).slice(0,160));
-  }
+    driveStatus('Não consegui restaurar: '+String(e&&e.message||e).slice(0,200));
+  }finally{ DRV.busy=false }
 }
 function driveInit(){
   const pick=$('#drvPick'); if(!pick)return;
@@ -9680,7 +9885,7 @@ async function init(){
   if(V2.hold)v2Gate();
   window.__q={qWait,qState,qLim,qPick,roleCands,resolveModel,aiKeys,hgSim,ttsSplit}; window.__v2={V2,v2HasData,v2Wipe,v2Gate,V2KEEP}; window.__ak={AKN,RV,anCounts,anExport,anMergeFile,anCreateEmpty,anWipeCollection,anLapseNotes,anUndo,anImportFile,anAnswer,anNext,anWords,anAddNote,anMinModel,deliver:(...a)=>deliver(...a),anxCompute,anxState,anxKeys,anxPeriod,anxStreaks,akStatsExtra};
   window.__st={STAT,STO,stAll,stLkAll,stCtx,stDemoCtx,stCalc,stRender,stStreaks,SX,stDay,stAdd,stLook,lnEnter,lnLeave,LN,CH};
-  window.__app={ttsTidy,renderCards,get cards(){return cards},deconj,deconjAll,nominal,nominalAll,analyze,analyzeAll,known,knownHas,learnHas,LEARN:()=>LEARN,AK,GLM:()=>GLM,GLMS:()=>GLMS,isUnk,isKn,akSt,stateA,keyOf,cacheClear,holdWord,unknownList,driveHash,drivePickNewest,driveMediaDiff,drivePreviewText,DRIVE_FILES,parseGlossResp,validAiLemma,enTrackPick,cleanEn,classifyEn,enWindow,asrPrompt,anchorTimes,pairEn,aiKeys,aiCfg,ROLES,AIDEF,aklParse,AKC:()=>AKC,undoLast:()=>{ const f=lastUndoFn; lastUndoFn=null; if(f)f(); return !!f },get cues(){return cues},addFromText,parseSub,decodeText,sanitizeHtml,pctOf,gloss,G:()=>G,setCues,openSheet,sel,toggleSel,makeCard,setOff,setRate,get off(){return off}};
+  window.__app={ttsTidy,renderCards,get cards(){return cards},deconj,deconjAll,nominal,nominalAll,analyze,analyzeAll,known,knownHas,learnHas,LEARN:()=>LEARN,AK,GLM:()=>GLM,GLMS:()=>GLMS,isUnk,isKn,akSt,stateA,keyOf,cacheClear,holdWord,unknownList,driveHash,drivePickNewest,driveMediaDiff,drivePreviewText,driveRestoreEntries,driveRestorePlan,driveMediaClassify,driveNameKey,DRIVE_FILES,parseGlossResp,validAiLemma,enTrackPick,cleanEn,classifyEn,enWindow,asrPrompt,anchorTimes,pairEn,aiKeys,aiCfg,ROLES,AIDEF,aklParse,AKC:()=>AKC,undoLast:()=>{ const f=lastUndoFn; lastUndoFn=null; if(f)f(); return !!f },get cues(){return cues},addFromText,parseSub,decodeText,sanitizeHtml,pctOf,gloss,G:()=>G,setCues,openSheet,sel,toggleSel,makeCard,setOff,setRate,get off(){return off}};
 }
 init().catch(e=>{$('#load').innerHTML='<div><b>Erro ao carregar</b><br><small>'+String(e&&e.message||e)+'</small></div>'});
 })();

@@ -542,6 +542,123 @@ public class FilesPlugin extends Plugin {
         return out;
     }
 
+    /** nome normalizado p/ comparar: %XX decodificado + NFC (o Drive pode
+        listar o nome decodificado enquanto gravamos codificado) */
+    private static String safNameKey(String name) {
+        if (name == null) return "";
+        String t = name;
+        try {
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            for (int i = 0; i < t.length(); i++) {
+                char c = t.charAt(i);
+                if (c == '%' && i + 2 < t.length()) {
+                    int v = Integer.parseInt(t.substring(i + 1, i + 3), 16);
+                    bo.write(v); i += 2;
+                } else {
+                    byte[] bb = String.valueOf(c).getBytes("UTF-8");
+                    bo.write(bb, 0, bb.length);
+                }
+            }
+            t = new String(bo.toByteArray(), "UTF-8");
+        } catch (Exception e) { /* mantem o nome como veio */ }
+        try { t = java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFC); }
+        catch (Exception e) { /* sem normalizacao */ }
+        return t;
+    }
+
+    private JSObject safCacheFind(Uri tree, String name) {
+        Map<String, JSObject> cache = safChildrenCached(tree, false);
+        JSObject doc = cache.get(name);
+        if (doc != null) return doc;
+        String key = safNameKey(name);
+        JSObject best = null;
+        for (JSObject o : cache.values()) {
+            if (key.equals(safNameKey(o.optString("name", "")))) {
+                if (best == null || o.optLong("modified", 0) >= best.optLong("modified", 0)) best = o;
+            }
+        }
+        return best;
+    }
+
+    private JSObject safCursorFind(Uri tree, Cursor c, String name) {
+        if (c == null) return null;
+        String key = safNameKey(name);
+        JSObject best = null;
+        try {
+            while (c.moveToNext()) {
+                String id = c.getString(0);
+                String nm = c.getString(1);
+                if (id == null || nm == null) continue;
+                if (!key.equals(safNameKey(nm))) continue;
+                JSObject o = new JSObject();
+                o.put("name", nm);
+                o.put("docId", id);
+                o.put("mime", c.getColumnCount() > 2 && !c.isNull(2) ? c.getString(2) : "");
+                o.put("size", c.getColumnCount() > 3 && !c.isNull(3) ? c.getLong(3) : -1L);
+                o.put("modified", c.getColumnCount() > 4 && !c.isNull(4) ? c.getLong(4) : 0L);
+                if (best == null || o.optLong("modified", 0) >= best.optLong("modified", 0)) best = o;
+            }
+        } catch (Exception e) { /* provider recusou: sem resultado */ }
+        finally { try { c.close(); } catch (Exception e) {} }
+        if (best != null) {
+            try { safChildrenCached(tree, false).put(best.optString("name", name), best); }
+            catch (Exception e) { /* cache e so otimizacao */ }
+        }
+        return best;
+    }
+
+    /** acha um arquivo pelo nome mesmo fora da listagem parcial (~955 de
+        ~10.600): cache normalizado -> consulta com selecao por nome ->
+        busca do provider (search documents). Sem isso, ler fora da listagem
+        falhava "nao encontrado" e escrever criava DUPLICADO com o mesmo
+        nome (createDocument nao trunca o existente: cria outro). */
+    private JSObject safFindDoc(Uri tree, String name) {
+        JSObject doc = safCacheFind(tree, name);
+        if (doc != null) return doc;
+        if (Build.VERSION.SDK_INT < 26) return null;
+        String[] proj = new String[] {
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED };
+        String decoded = safNameKey(name);
+        String[] variants = decoded.equals(name) ? new String[] { name }
+            : new String[] { name, decoded };
+        String treeDoc = DocumentsContract.getTreeDocumentId(tree);
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeDoc);
+        for (String v : variants) {
+            try {
+                Bundle b = new Bundle();
+                b.putString(ContentResolver.QUERY_ARG_SQL_SELECTION,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME + " = ?");
+                b.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, new String[] { v });
+                doc = safCursorFind(tree,
+                    getContext().getContentResolver().query(children, proj, b, null), name);
+                if (doc != null) return doc;
+            } catch (Exception e) { /* provider sem selecao: tenta busca */ }
+        }
+        for (String v : variants) {
+            try {
+                Bundle b = new Bundle();
+                b.putString(DocumentsContract.QUERY_ARG_DISPLAY_NAME, v);
+                doc = safCursorFind(tree,
+                    getContext().getContentResolver().query(children, proj, b, null), name);
+                if (doc != null) return doc;
+            } catch (Exception e) { /* provider sem query por nome */ }
+        }
+        for (String v : variants) {
+            try {
+                Uri search = DocumentsContract.buildSearchDocumentsUri(safDocUri(tree, treeDoc), v);
+                if (search == null) continue;
+                doc = safCursorFind(tree,
+                    getContext().getContentResolver().query(search, proj, null, null, null), name);
+                if (doc != null) return doc;
+            } catch (Exception e) { /* provider sem busca */ }
+        }
+        return null;
+    }
+
     private Uri safDocUri(Uri tree, String docId) {
         return DocumentsContract.buildDocumentUriUsingTree(tree, docId);
     }
@@ -651,8 +768,7 @@ public class FilesPlugin extends Plugin {
             try {
                 if (s == null || name == null || len <= 0 || len > 6 * 1024 * 1024) throw new Exception("pedido invalido");
                 Uri tree = Uri.parse(s);
-                JSObject doc = safChildrenCached(tree, false).get(name);
-                if (doc == null) doc = safChildrenCached(tree, true).get(name);
+                JSObject doc = safFindDoc(tree, name);
                 if (doc == null) throw new Exception("arquivo nao encontrado na pasta: " + name);
                 in = getContext().getContentResolver().openInputStream(safDocUri(tree, doc.getString("docId")));
                 if (in == null) throw new Exception("nao consegui abrir " + name);
@@ -689,6 +805,69 @@ public class FilesPlugin extends Plugin {
                 }
             }
         });
+    }
+
+    /** le varios arquivos de uma vez (download em lote, como o upload):
+        uma chamada da ponte para o lote, leitura em paralelo nas threads
+        nativas, busca por nome fora da listagem parcial. Resultado por
+        arquivo: erro num nao derruba os outros. */
+    @PluginMethod
+    public void safReadMany(final PluginCall call) {
+        final String s = call.getString("uri");
+        final JSArray files = call.getArray("files");
+        if (s == null || files == null) { call.reject("pedido invalido"); return; }
+        new Thread(() -> {
+            try {
+                Uri tree = Uri.parse(s);
+                int n = files.length();
+                JSObject[] results = new JSObject[n];
+                java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(n);
+                for (int i = 0; i < n; i++) {
+                    final int idx = i;
+                    SAF.execute(() -> {
+                        JSObject r = new JSObject();
+                        long t0 = System.currentTimeMillis();
+                        String name = "";
+                        try {
+                            name = files.getString(idx);
+                            JSObject doc = safFindDoc(tree, name);
+                            if (doc == null) throw new Exception("arquivo nao encontrado na pasta: " + name);
+                            InputStream in = getContext().getContentResolver()
+                                .openInputStream(safDocUri(tree, doc.getString("docId")));
+                            if (in == null) throw new Exception("nao consegui abrir " + name);
+                            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                            byte[] buf = new byte[65536];
+                            int rd;
+                            try (InputStream ii = in) {
+                                while ((rd = ii.read(buf)) > 0) {
+                                    bo.write(buf, 0, rd);
+                                    if (bo.size() > 20 * 1024 * 1024)
+                                        throw new Exception(name + " e grande demais para o lote");
+                                }
+                            }
+                            byte[] bytes = bo.toByteArray();
+                            r.put("name", name); r.put("ok", true);
+                            r.put("data", Base64.encodeToString(bytes, Base64.NO_WRAP));
+                            r.put("size", (long) bytes.length);
+                        } catch (Exception e) {
+                            r.put("name", name); r.put("ok", false);
+                            r.put("error", String.valueOf(e.getMessage()));
+                        }
+                        r.put("ms", System.currentTimeMillis() - t0);
+                        results[idx] = r;
+                        latch.countDown();
+                    });
+                }
+                latch.await();
+                JSArray out = new JSArray();
+                for (JSObject r : results) out.put(r);
+                JSObject res = new JSObject();
+                res.put("results", out);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        }).start();
     }
 
     private static String safMime(String name) {
@@ -765,7 +944,12 @@ public class FilesPlugin extends Plugin {
                    relistava a pasta inteira (~10 mil arquivos) a CADA upload,
                    serializando tudo. O cache vem da listagem do inicio da
                    sincronizacao e ganha cada arquivo criado. */
-                JSObject doc = safChildrenCached(tree, false).get(name);
+                /* procurar o existente ANTES de criar: o cache vem da listagem
+                   parcial (~955 de ~10.600); arquivo fora dela nao estava no
+                   cache e o createDocument criava um DUPLICADO com o mesmo
+                   nome em vez de truncar (foram 1.008 duplicados). Existindo,
+                   abre o documento em "wt" e reescreve; so cria se nao existir. */
+                JSObject doc = safFindDoc(tree, name);
                 Uri docUri;
                 if (doc != null) {
                     docUri = safDocUri(tree, doc.getString("docId"));
@@ -822,9 +1006,13 @@ public class FilesPlugin extends Plugin {
 
 
     /** grava um arquivo inteiro na pasta (cria ou trunca), devolvendo bytes gravados */
-    private long safWriteOne(Uri tree, String name, byte[] bytes) throws Exception {
+    private long safWriteOne(Uri tree, String name, byte[] bytes, boolean findFirst) throws Exception {
         ContentResolver cr = getContext().getContentResolver();
-        JSObject doc = safChildrenCached(tree, false).get(name);
+        /* idem safWrite: achar o existente antes de criar, senao cada reenvio
+           vira duplicado. findFirst (reenvio de arquivo conhecido) busca no
+           provider; midia nova so confere o cache, para nao pagar uma busca
+           por arquivo na subida grande. */
+        JSObject doc = findFirst ? safFindDoc(tree, name) : safCacheFind(tree, name);
         Uri docUri;
         if (doc != null) {
             docUri = safDocUri(tree, doc.getString("docId"));
@@ -878,7 +1066,7 @@ public class FilesPlugin extends Plugin {
                             String name = f.getString("name");
                             if (name.contains("/") || name.contains("\\")) throw new Exception("nome de arquivo invalido");
                             byte[] bytes = Base64.decode(f.getString("data"), Base64.DEFAULT);
-                            long w = safWriteOne(tree, name, bytes);
+                            long w = safWriteOne(tree, name, bytes, f.optBoolean("find", false));
                             r.put("name", name); r.put("ok", true); r.put("written", w);
                         } catch (Exception e) {
                             r.put("ok", false);
