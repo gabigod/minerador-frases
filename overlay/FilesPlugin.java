@@ -475,7 +475,7 @@ public class FilesPlugin extends Plugin {
     /** lista os filhos da pasta: nome -> documento mais recente (duplicados do Drive sao contados).
         Pagina de 500 em 500: o provider do Drive tem teto de ~1000 por consulta e
         com pagina de 2000 a primeira resposta (955) parecia a ultima. Pagina menor
-        que o teto + offset + ordenacao estavel; pagina repetida (offset ignorado)
+        que o teto + offset; pagina repetida (offset ignorado)
         para. Anota EXTRA_LOADING (listagem parcial). */
     private Map<String, JSObject> safChildren(Uri tree, int[] dupCount) throws Exception {
         Map<String, JSObject> out = new java.util.concurrent.ConcurrentHashMap<>();
@@ -497,8 +497,6 @@ public class FilesPlugin extends Plugin {
                 Bundle b = new Bundle();
                 b.putInt(ContentResolver.QUERY_ARG_LIMIT, PAGE);
                 b.putInt(ContentResolver.QUERY_ARG_OFFSET, page * PAGE);
-                b.putString(ContentResolver.QUERY_ARG_SORT_ORDER,
-                    DocumentsContract.Document.COLUMN_DISPLAY_NAME + " ASC");
                 c = getContext().getContentResolver().query(children, proj, b, null);
                 paged = c != null;
             } catch (Exception e) {
