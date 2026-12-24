@@ -471,51 +471,59 @@ public class FilesPlugin extends Plugin {
     }
 
     private static volatile boolean SAF_LAST_LOADING = false;
+    private static volatile boolean SAF_LAST_PARTIAL = false;
+    private static volatile int SAF_LAST_QUERIES = 0;
+    private static volatile String SAF_LAST_ENUM = "";
 
-    /** lista os filhos da pasta: nome -> documento mais recente (duplicados do Drive sao contados).
-        Pagina de 500 em 500: o provider do Drive tem teto de ~1000 por consulta e
-        com pagina de 2000 a primeira resposta (955) parecia a ultima. Pagina menor
-        que o teto + offset; pagina repetida (offset ignorado)
-        para. Anota EXTRA_LOADING (listagem parcial). */
-    private Map<String, JSObject> safChildren(Uri tree, int[] dupCount) throws Exception {
-        Map<String, JSObject> out = new java.util.concurrent.ConcurrentHashMap<>();
-        String treeDoc = DocumentsContract.getTreeDocumentId(tree);
-        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeDoc);
+    /* estado de uma enumeracao da pasta: junta varias consultas (paginas,
+       ordenacoes, particoes por prefixo) sem contar o mesmo documento duas
+       vezes; duplicado de verdade = mesmo nome normalizado, outro docId,
+       e vale o mais recente. */
+    private static class SafEnum {
+        final Map<String, JSObject> out = new java.util.concurrent.ConcurrentHashMap<>();
+        final Set<String> docIds = java.util.Collections.synchronizedSet(new HashSet<String>());
+        int dup = 0, queries = 0;
+        boolean loading = false, partial = false;
+        String how = "";
+        synchronized int merge(List<JSObject> rows) {
+            int added = 0;
+            for (JSObject o : rows) {
+                String id = o.optString("docId", "");
+                String name = o.optString("name", "");
+                if (id.isEmpty() || name.isEmpty()) continue;
+                if (!docIds.add(id)) continue; /* mesmo documento de novo: nao e duplicado */
+                added++;
+                String key = safNameKey(name);
+                JSObject old = out.get(key);
+                if (old == null) out.put(key, o);
+                else {
+                    dup++;
+                    if (o.optLong("modified", 0) >= old.optLong("modified", 0)) out.put(key, o);
+                }
+            }
+            return added;
+        }
+    }
+
+    private List<JSObject> safQueryRows(Uri uri, Bundle b, SafEnum st) throws Exception {
         String[] proj = new String[] {
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
             DocumentsContract.Document.COLUMN_SIZE,
             DocumentsContract.Document.COLUMN_LAST_MODIFIED };
-        SAF_LAST_LOADING = false;
-        final int PAGE = 500;
-        for (int page = 0; page < 50; page++) {
-        Cursor c = null;
-        boolean paged = false;
-        if (Build.VERSION.SDK_INT >= 26) {
-            try {
-                Bundle b = new Bundle();
-                b.putInt(ContentResolver.QUERY_ARG_LIMIT, PAGE);
-                b.putInt(ContentResolver.QUERY_ARG_OFFSET, page * PAGE);
-                c = getContext().getContentResolver().query(children, proj, b, null);
-                paged = c != null;
-            } catch (Exception e) {
-                c = null; /* provider nao aceita paginacao: cai na consulta simples */
-            }
-        }
-        if (c == null) {
-            if (page > 0) break;
-            c = getContext().getContentResolver().query(children, proj, null, null, null);
-        }
+        st.queries++;
+        Cursor c = b == null
+            ? getContext().getContentResolver().query(uri, proj, null, null, null)
+            : getContext().getContentResolver().query(uri, proj, b, null);
         if (c == null) throw new Exception("nao consegui listar a pasta escolhida");
-        int rows = 0, added = 0;
+        List<JSObject> rows = new ArrayList<>();
         try {
             try {
                 Bundle ex = c.getExtras();
-                if (ex != null && ex.getBoolean(DocumentsContract.EXTRA_LOADING, false)) SAF_LAST_LOADING = true;
+                if (ex != null && ex.getBoolean(DocumentsContract.EXTRA_LOADING, false)) st.loading = true;
             } catch (Exception e) { /* sem extras */ }
             while (c.moveToNext()) {
-                rows++;
                 String id = c.getString(0);
                 String name = c.getString(1);
                 if (id == null || name == null) continue;
@@ -525,21 +533,184 @@ public class FilesPlugin extends Plugin {
                 o.put("mime", c.isNull(2) ? "" : c.getString(2));
                 o.put("size", c.isNull(3) ? -1L : c.getLong(3));
                 o.put("modified", c.isNull(4) ? 0L : c.getLong(4));
-                JSObject old = out.get(name);
-                if (old == null) {
-                    out.put(name, o); added++;
-                } else {
-                    if (dupCount != null) dupCount[0]++;
-                    if (o.optLong("modified", 0) >= old.optLong("modified", 0)) out.put(name, o);
-                }
+                rows.add(o);
             }
         } finally {
             c.close();
         }
-        if (!paged || added == 0) break; /* provider ignorou o offset (pagina repetida) */
-        if (rows < PAGE) break; /* pagina curta = ultima */
+        return rows;
+    }
+
+    /* paginacao com ordenacao estavel: sem sort, o provider do Drive ignora
+       o offset e devolve sempre os mesmos ~992 (teto por consulta).
+       Devolve true se chegou numa pagina curta (enumerou tudo nessa ordem);
+       false se a pagina repetiu (offset ignorado). */
+    private boolean safPaged(Uri children, String sortCol, int direction, SafEnum st) {
+        final int PAGE = 500;
+        for (int page = 0; page < 60; page++) {
+            List<JSObject> rows;
+            try {
+                if (Build.VERSION.SDK_INT >= 26) {
+                    Bundle b = new Bundle();
+                    b.putInt(ContentResolver.QUERY_ARG_LIMIT, PAGE);
+                    b.putInt(ContentResolver.QUERY_ARG_OFFSET, page * PAGE);
+                    b.putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, new String[] { sortCol });
+                    b.putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, direction);
+                    rows = safQueryRows(children, b, st);
+                } else {
+                    if (page > 0) return false;
+                    rows = safQueryRows(children, null, st);
+                }
+            } catch (Exception e) {
+                if (page > 0) return false;
+                try { rows = safQueryRows(children, null, st); }
+                catch (Exception e2) { return false; }
+                st.merge(rows);
+                return rows.size() < 900;
+            }
+            int added = st.merge(rows);
+            if (rows.size() < PAGE) return true;      /* pagina curta = ultima */
+            if (added == 0) return false;             /* offset ignorado: repetiu */
         }
-        return out;
+        return false;
+    }
+
+    private static String safLikeEscape(String prefix) {
+        return prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
+    /* consulta por prefixo de nome (LIKE). Devolve null se o provider nao
+       honra a selecao (nomes fora do prefixo) ou recusa a consulta. */
+    private List<JSObject> safQueryPrefix(Uri children, String prefix, SafEnum st) {
+        String[][] attempts = new String[][] {
+            { DocumentsContract.Document.COLUMN_DISPLAY_NAME + " LIKE ? ESCAPE '\\'",
+              safLikeEscape(prefix) + "%" },
+            { DocumentsContract.Document.COLUMN_DISPLAY_NAME + " LIKE ?",
+              safLikeEscape(prefix) + "%" }
+        };
+        for (int ai = 0; ai < attempts.length; ai++) {
+            String[] at = attempts[ai];
+            try {
+                Bundle b = new Bundle();
+                b.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, at[0]);
+                b.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, new String[] { at[1] });
+                List<JSObject> rows = safQueryRows(children, b, st);
+                int bad = 0;
+                for (JSObject o : rows) {
+                    String n = o.optString("name", "");
+                    if (n.length() < prefix.length()
+                        || !n.regionMatches(true, 0, prefix, 0, prefix.length())) bad++;
+                }
+                if (bad > Math.max(5, rows.size() / 20)) continue; /* selecao ignorada */
+                /* sem ESCAPE, prefixo com %/_ escapado nao casa nada: vazio
+                   dessa forma nao prova folha vazia, e selecao nao honrada */
+                if (ai > 0 && rows.isEmpty() && (prefix.indexOf('%') >= 0 || prefix.indexOf('_') >= 0))
+                    return null;
+                return rows;
+            } catch (Exception e) { /* tenta a proxima forma */ }
+        }
+        return null;
+    }
+
+    /* caracteres candidatos para subdividir um prefixo que bateu no teto:
+       os observados na amostra + o alfabeto do nome codificado
+       (encodeURIComponent: %XX hex, letras, digitos, . _ - ~). */
+    private static java.util.LinkedHashSet<Character> safNextChars(String prefix, List<JSObject> rows) {
+        java.util.LinkedHashSet<Character> cand = new java.util.LinkedHashSet<>();
+        for (JSObject o : rows) {
+            String n = o.optString("name", "");
+            if (n.length() > prefix.length()) cand.add(n.charAt(prefix.length()));
+        }
+        String suffix = prefix.length() > 15 ? prefix.substring(15) : "";
+        boolean incompletePct = suffix.endsWith("%")
+            || (suffix.length() >= 2 && suffix.charAt(suffix.length() - 2) == '%');
+        if (incompletePct) {
+            for (char c : "0123456789ABCDEFabcdef".toCharArray()) cand.add(c);
+        } else {
+            for (char c : "%._-~0123456789".toCharArray()) cand.add(c);
+            if (suffix.isEmpty()) {
+                for (char c = 'a'; c <= 'z'; c++) cand.add(c);
+                for (char c = 'A'; c <= 'Z'; c++) cand.add(c);
+            }
+        }
+        return cand;
+    }
+
+    /* enumeracao das midias por particao de prefixo: cada consulta LIKE
+       devolve no maximo o teto do provider (~992); prefixo que bate no teto
+       subdivide pelo proximo caractere ate cada folha caber numa consulta.
+       Consultas em paralelo (8) porque sao centenas em pasta de 10 mil. */
+    private boolean safPartitionMedia(final Uri children, final SafEnum st) {
+        final int CAP = 900, BUDGET = 1400;
+        java.util.ArrayDeque<String> queue = new java.util.ArrayDeque<>();
+        queue.add("minerador-media-");
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        boolean complete = true;
+        try {
+            while (!queue.isEmpty()) {
+                if (st.queries > BUDGET) { complete = false; break; }
+                final List<String> batch = new ArrayList<>();
+                while (!queue.isEmpty() && batch.size() < 32) batch.add(queue.poll());
+                List<java.util.concurrent.Future<List<JSObject>>> futs = new ArrayList<>();
+                for (final String prefix : batch) {
+                    futs.add(pool.submit(new java.util.concurrent.Callable<List<JSObject>>() {
+                        public List<JSObject> call() { return safQueryPrefix(children, prefix, st); }
+                    }));
+                }
+                for (int i = 0; i < batch.size(); i++) {
+                    String prefix = batch.get(i);
+                    List<JSObject> rows = null;
+                    try { rows = futs.get(i).get(); } catch (Exception e) { rows = null; }
+                    if (rows == null) { complete = false; continue; }
+                    st.merge(rows);
+                    if (rows.size() >= CAP) {
+                        if (prefix.length() >= 64) { complete = false; continue; }
+                        for (char c : safNextChars(prefix, rows)) queue.add(prefix + c);
+                    }
+                }
+            }
+        } finally {
+            pool.shutdown();
+        }
+        return complete;
+    }
+
+    /** lista os filhos da pasta: nome normalizado -> documento mais recente.
+        Pasta de 10 mil arquivos: o provider do Drive corta cada consulta em
+        ~992. Enumeracao em camadas: (1) paginacao ordenada por nome;
+        (2) outras ordenacoes (nome desc, modificado asc/desc) pegando as
+        outras pontas; (3) particao das midias por prefixo de nome (LIKE),
+        subdividindo ate cada folha caber no teto. SAF_LAST_PARTIAL diz se
+        mesmo assim pode ter ficado arquivo fora. */
+    private Map<String, JSObject> safChildren(Uri tree, int[] dupCount) throws Exception {
+        String treeDoc = DocumentsContract.getTreeDocumentId(tree);
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeDoc);
+        SafEnum st = new SafEnum();
+        boolean complete = safPaged(children,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            ContentResolver.QUERY_SORT_DIRECTION_ASCENDING, st);
+        st.how = "paginas por nome";
+        if (!complete && st.docIds.size() >= 900) {
+            safPaged(children, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                ContentResolver.QUERY_SORT_DIRECTION_DESCENDING, st);
+            safPaged(children, DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                ContentResolver.QUERY_SORT_DIRECTION_ASCENDING, st);
+            safPaged(children, DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                ContentResolver.QUERY_SORT_DIRECTION_DESCENDING, st);
+            st.how = "paginas+ordenacoes";
+            boolean part = false;
+            if (Build.VERSION.SDK_INT >= 26) part = safPartitionMedia(children, st);
+            if (part) { complete = true; st.how = "particao por prefixo"; }
+        }
+        st.partial = !complete;
+        SAF_LAST_LOADING = st.loading;
+        SAF_LAST_PARTIAL = st.partial;
+        SAF_LAST_QUERIES = st.queries;
+        SAF_LAST_ENUM = st.how;
+        if (dupCount != null) dupCount[0] = st.dup;
+        if (st.out.isEmpty() && st.queries == 0)
+            throw new Exception("nao consegui listar a pasta escolhida");
+        return st.out;
     }
 
     /** nome normalizado p/ comparar: %XX decodificado + NFC (o Drive pode
@@ -603,7 +774,7 @@ public class FilesPlugin extends Plugin {
         } catch (Exception e) { /* provider recusou: sem resultado */ }
         finally { try { c.close(); } catch (Exception e) {} }
         if (best != null) {
-            try { safChildrenCached(tree, false).put(best.optString("name", name), best); }
+            try { safChildrenCached(tree, false).put(safNameKey(best.optString("name", name)), best); }
             catch (Exception e) { /* cache e so otimizacao */ }
         }
         return best;
@@ -742,6 +913,9 @@ public class FilesPlugin extends Plugin {
                 r.put("files", out);
                 r.put("duplicates", dup[0]);
                 r.put("loading", SAF_LAST_LOADING);
+                r.put("partial", SAF_LAST_PARTIAL);
+                r.put("queries", SAF_LAST_QUERIES);
+                r.put("enum", SAF_LAST_ENUM);
                 call.resolve(r);
             } catch (Exception e) {
                 call.reject("nao consegui listar a pasta: " + e.getMessage());
@@ -956,7 +1130,7 @@ public class FilesPlugin extends Plugin {
                         no.put("docId", DocumentsContract.getDocumentId(docUri));
                         no.put("size", total);
                         no.put("modified", System.currentTimeMillis());
-                        safChildrenCached(tree, false).put(name, no);
+                        safChildrenCached(tree, false).put(safNameKey(name), no);
                     } catch (Exception e) { /* cache e so otimizacao */ }
                 }
                 OutputStream out;
@@ -1019,7 +1193,7 @@ public class FilesPlugin extends Plugin {
                 no.put("docId", DocumentsContract.getDocumentId(docUri));
                 no.put("size", (long) bytes.length);
                 no.put("modified", System.currentTimeMillis());
-                safChildrenCached(tree, false).put(name, no);
+                safChildrenCached(tree, false).put(safNameKey(name), no);
             } catch (Exception e) { /* cache e so otimizacao */ }
         }
         OutputStream out;

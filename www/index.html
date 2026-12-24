@@ -4340,7 +4340,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.24-1325'; let NATVER='';
+const APPVER='2026.12.24-1345'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -9168,7 +9168,8 @@ async function driveList(){
   const r=await safCall('safList',{uri:driveUri()});
   const {map,dup}=drivePickNewest(r.files||[]);
   return {map,names:new Set([...map.values()].map(f=>f.name)),dup:dup+(r.duplicates||0),
-    loading:!!r.loading,listed:(r.files||[]).length};
+    loading:!!r.loading,listed:(r.files||[]).length,
+    partial:!!r.partial,queries:r.queries||0,enumHow:r.enum||''};
 }
 async function driveReadBytes(name,sizeHint){
   const CH=3*1024*1024; let off=0; const chunks=[]; let total=0;
@@ -9292,6 +9293,7 @@ async function driveMediaSync(listing,report,manual,relisted){
   const present=listing instanceof Map?listing:(listing&&listing.map instanceof Map?listing.map
     :new Map([...(listing||[])].map(n=>[driveNameKey(n),{name:n,size:-1}])));
   const listingLoading=!!(listing&&listing.loading);
+  const listingPartial=!!(listing&&listing.partial);
   const names=new Set([...present.values()].map(f=>f.name));
   let manifest={};
   if(names.has(DRIVE_FILES.mediaManifest)){
@@ -9382,7 +9384,7 @@ async function driveMediaSync(listing,report,manual,relisted){
      indice/registro ja conhece nunca acontece em silencio */
   const listedMedia=[...present.values()].filter(f=>/^minerador-media-/.test(f.name||'')&&f.name!==DRIVE_FILES.mediaManifest).length;
   const manifestN=Object.keys(manifest).length, localN=Object.keys(localReg).length;
-  const diag='pasta listou '+present.size.toLocaleString('pt-BR')+' arquivo(s) ('+listedMedia.toLocaleString('pt-BR')+' mídia(s)) · índice conhece '+manifestN.toLocaleString('pt-BR')+' · registro desta pasta '+localN.toLocaleString('pt-BR')+(regPick.legacyN&&!regPick.adopted?' · registro de outra pasta '+regPick.legacyN.toLocaleString('pt-BR')+' (não conta aqui)':'');
+  const diag='pasta enumerou '+present.size.toLocaleString('pt-BR')+' arquivo(s) ('+listedMedia.toLocaleString('pt-BR')+' mídia(s)'+(listing&&listing.enumHow?', via '+listing.enumHow:'')+(listingPartial?', listagem ainda parcial':'')+') · índice conhece '+manifestN.toLocaleString('pt-BR')+' · registro desta pasta '+localN.toLocaleString('pt-BR')+(regPick.legacyN&&!regPick.adopted?' · registro de outra pasta '+regPick.legacyN.toLocaleString('pt-BR')+' (não conta aqui)':'');
   const knownOf=q=>{ const e=manifest[q.name],r=localReg[q.name];
     return (e&&e.size===q.size)||(r&&r.size===q.size) };
   let knownQueue=queue.filter(knownOf).length;
@@ -9408,6 +9410,10 @@ async function driveMediaSync(listing,report,manual,relisted){
   }
   if(trustedReg>50)report.push('a listagem da pasta veio parcial ('+listedMedia.toLocaleString('pt-BR')+' mídia(s) listada(s)), mas o registro local cobriu '+trustedReg.toLocaleString('pt-BR')+' mídia(s) já enviada(s): nada foi reenviado');
   report.push(diag+' · '+already.toLocaleString('pt-BR')+' já estavam · faltam '+queue.length.toLocaleString('pt-BR'));
+  if(manifestN>manifestBefore&&localN>1000)
+    report.push('índice reconstruído completo a partir deste aparelho: '+manifestN.toLocaleString('pt-BR')+' mídia(s) — sincronizando no outro aparelho, ele baixa pelo índice inteiro');
+  if(listingPartial&&localN<1000&&manifestBefore<listedMedia)
+    report.push('ATENÇÃO: a listagem da pasta cortou em '+present.size.toLocaleString('pt-BR')+' arquivo(s) e o índice conhece só '+manifestBefore.toLocaleString('pt-BR')+' mídia(s): pode haver mais mídias na pasta que não deu para enumerar por aqui. Sincronize uma vez no celular que tem as mídias (ele reconstrói o índice completo) e depois sincronize aqui de novo para baixar o restante pelo índice.');
   if(driveMediaGate(knownQueue,knownTotal)){
     report.push('PAREI sem reenviar: '+knownQueue.toLocaleString('pt-BR')+' mídia(s) que o índice/registro já conhece não apareceram na listagem da pasta ('+diag+'). Isso é a listagem do Drive vindo parcial, não arquivo faltando. Abra o app do Drive, espere a pasta escolhida carregar inteira e toque em Sincronizar com o Drive de novo. Se continuar, me mande esses números.');
     /* nao grava indice ao parar: ele so pode afirmar o confirmado nesta pasta */
