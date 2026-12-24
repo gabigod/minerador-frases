@@ -282,6 +282,7 @@ public class FilesPlugin extends Plugin {
         final String path = call.getString("path");
         final long off = (long) Math.floor(call.getDouble("off", 0.0));
         final int len = call.getInt("len", 0);
+        final String wantDoc = call.getString("docId");
         new Thread(() -> {
             RandomAccessFile f = null;
             try {
@@ -923,6 +924,83 @@ public class FilesPlugin extends Plugin {
         });
     }
 
+    /** lista TODAS as variantes (duplicados) de um nome na pasta, mais
+        recente primeiro (desempate: maior). A enumeracao normal fica so com
+        a mais recente; para indice/backup duplicado truncado, o JS precisa
+        tentar as outras antes de desistir. */
+    @PluginMethod
+    public void safVariants(final PluginCall call) {
+        final String s = call.getString("uri");
+        final String name = call.getString("name");
+        SAF.execute(() -> {
+            try {
+                if (s == null || name == null) throw new Exception("pedido invalido");
+                Uri tree = Uri.parse(s);
+                java.util.LinkedHashMap<String, JSObject> found = new java.util.LinkedHashMap<>();
+                JSObject cached = safCacheFind(tree, name);
+                if (cached != null) found.put(cached.optString("docId", ""), cached);
+                if (Build.VERSION.SDK_INT >= 26) {
+                    String[] proj = new String[] {
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        DocumentsContract.Document.COLUMN_SIZE,
+                        DocumentsContract.Document.COLUMN_LAST_MODIFIED };
+                    String decoded = safNameKey(name);
+                    String[] variants = decoded.equals(name) ? new String[] { name }
+                        : new String[] { name, decoded };
+                    String treeDoc = DocumentsContract.getTreeDocumentId(tree);
+                    Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeDoc);
+                    String key = safNameKey(name);
+                    for (String v : variants) {
+                        for (int mode = 0; mode < 2; mode++) {
+                            try {
+                                Bundle b = new Bundle();
+                                if (mode == 0) {
+                                    b.putString(ContentResolver.QUERY_ARG_SQL_SELECTION,
+                                        DocumentsContract.Document.COLUMN_DISPLAY_NAME + " = ?");
+                                    b.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
+                                        new String[] { v });
+                                } else {
+                                    b.putString(DocumentsContract.QUERY_ARG_DISPLAY_NAME, v);
+                                }
+                                Cursor c = getContext().getContentResolver().query(children, proj, b, null);
+                                if (c == null) continue;
+                                try {
+                                    while (c.moveToNext()) {
+                                        String id = c.getString(0), nm = c.getString(1);
+                                        if (id == null || nm == null) continue;
+                                        if (!key.equals(safNameKey(nm))) continue;
+                                        JSObject o = new JSObject();
+                                        o.put("name", nm); o.put("docId", id);
+                                        o.put("mime", c.getColumnCount() > 2 && !c.isNull(2) ? c.getString(2) : "");
+                                        o.put("size", c.getColumnCount() > 3 && !c.isNull(3) ? c.getLong(3) : -1L);
+                                        o.put("modified", c.getColumnCount() > 4 && !c.isNull(4) ? c.getLong(4) : 0L);
+                                        found.put(id, o);
+                                    }
+                                } finally { c.close(); }
+                            } catch (Exception e) { /* provider sem esse modo de consulta */ }
+                        }
+                    }
+                }
+                java.util.List<JSObject> docs = new ArrayList<>(found.values());
+                java.util.Collections.sort(docs, (a, b2) -> {
+                    long dm = b2.optLong("modified", 0) - a.optLong("modified", 0);
+                    if (dm != 0) return dm > 0 ? 1 : -1;
+                    long ds = b2.optLong("size", -1) - a.optLong("size", -1);
+                    return ds > 0 ? 1 : (ds < 0 ? -1 : 0);
+                });
+                JSArray out = new JSArray();
+                for (JSObject o : docs) out.put(o);
+                JSObject r = new JSObject();
+                r.put("docs", out);
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        });
+    }
+
     /** le um pedaco de um arquivo da pasta pelo nome (base64); devolve tambem tamanho e modificado */
     @PluginMethod
     public void safRead(final PluginCall call) {
@@ -930,12 +1008,22 @@ public class FilesPlugin extends Plugin {
         final String name = call.getString("name");
         final long off = (long) Math.floor(call.getDouble("off", 0.0));
         final int len = call.getInt("len", 0);
+        final String wantDoc = call.getString("docId");
         SAF.execute(() -> {
             InputStream in = null;
             try {
                 if (s == null || name == null || len <= 0 || len > 6 * 1024 * 1024) throw new Exception("pedido invalido");
                 Uri tree = Uri.parse(s);
                 JSObject doc = safFindDoc(tree, name);
+                if (wantDoc != null && !wantDoc.isEmpty()) {
+                    /* variante especifica entre duplicados com o mesmo nome */
+                    JSObject v = new JSObject();
+                    v.put("name", name); v.put("docId", wantDoc);
+                    v.put("size", doc != null && wantDoc.equals(doc.optString("docId", ""))
+                        ? doc.optLong("size", -1) : -1L);
+                    v.put("modified", 0L);
+                    doc = v;
+                }
                 if (doc == null) throw new Exception("arquivo nao encontrado na pasta: " + name);
                 in = getContext().getContentResolver().openInputStream(safDocUri(tree, doc.getString("docId")));
                 if (in == null) throw new Exception("nao consegui abrir " + name);

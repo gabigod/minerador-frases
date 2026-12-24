@@ -4340,7 +4340,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.24-1345'; let NATVER='';
+const APPVER='2026.12.24-1403'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -9143,6 +9143,25 @@ function driveRestorePlan(entries,localSizes){
   }
   return {queue,already};
 }
+/* duplicado truncado nao pode abortar a sincronizacao: entre as variantes
+   de um nome (mais recente primeiro, desempate maior), vale a primeira que
+   parseia e passa na validacao; nenhuma parseando, quem chama reconstroi */
+function driveSortVariants(docs){
+  return [...(docs||[])].sort((a,b)=>((b.modified||0)-(a.modified||0))||((b.size||0)-(a.size||0)));
+}
+function driveParseCandidate(text,validate){
+  if(text==null||!String(text).trim())return {ok:false,why:'vazio'};
+  let v; try{ v=JSON.parse(text) }catch(e){ return {ok:false,why:'ilegível'} }
+  if(validate&&!validate(v))return {ok:false,why:'formato inesperado'};
+  return {ok:true,value:v};
+}
+function driveChooseParsed(cands,validate){
+  let tried=0;
+  for(const c of cands||[]){ tried++;
+    const r=driveParseCandidate(c&&c.text,validate);
+    if(r.ok)return {value:r.value,tried,used:c}; }
+  return {value:null,tried,used:null};
+}
 /*DRIVE-PURE-END*/
 const DRV={busy:false,timer:null,lastErr:'',sent:0,recv:0};
 const driveFmtBytes=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(n<10240?1:0).replace('.',',')+' KB':(n/1048576).toFixed(n<10485760?1:0).replace('.',',')+' MB';
@@ -9171,14 +9190,21 @@ async function driveList(){
     loading:!!r.loading,listed:(r.files||[]).length,
     partial:!!r.partial,queries:r.queries||0,enumHow:r.enum||''};
 }
-async function driveReadBytes(name,sizeHint){
+async function driveReadBytes(name,sizeHint,docId){
   const CH=3*1024*1024; let off=0; const chunks=[]; let total=0;
+  /* indice completo tem MBs: le em pedacos ate o tamanho esperado ou um
+     pedaco vazio. Pedaco curto NAO e fim garantido (provider pode devolver
+     menos que o pedido no meio do arquivo) — parar nele truncava a leitura. */
+  let expect=sizeHint!=null&&sizeHint>=0?sizeHint:null;
   for(;;){
-    const r=await safCall('safRead',{uri:driveUri(),name,off,len:CH});
+    const r=await safCall('safRead',{uri:driveUri(),name,off,len:CH,docId:docId||undefined});
+    if(expect==null&&r.size!=null&&r.size>=0)expect=r.size;
     const bin=atob(r.data||''); const u=new Uint8Array(bin.length);
     for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
     chunks.push(u); total+=u.length; off+=u.length;
-    if(u.length<CH)break;
+    if(!u.length)break;
+    if(expect!=null&&total>=expect)break;
+    if(expect==null&&u.length<CH)break;
     if(total>64*1024*1024)throw new Error(name+' é grande demais para ler de uma vez');
   }
   DRV.recv+=total;
@@ -9193,6 +9219,30 @@ const driveReadText=async name=>new TextDecoder('utf-8').decode(await driveReadB
 async function driveTryReadText(name){
   try{ return await driveReadText(name) }
   catch(e){ if(/não encontrado|nao encontrado|not found/i.test(String(e&&e.message||e)))return null; throw e }
+}
+/* le um JSON da pasta tentando TODOS os duplicados do nome (mais recente
+   primeiro, ate 12): duplicado truncado de checkpoint interrompido nao
+   aborta mais a sincronizacao. Devolve {value,found,tried,illegible}. */
+async function driveReadJson(name,validate){
+  let docs=[];
+  try{ const r=await safCall('safVariants',{uri:driveUri(),name}); docs=driveSortVariants(r.docs||[]) }
+  catch(e){ docs=[] }
+  if(!docs.length){
+    const txt=await driveTryReadText(name);
+    if(txt==null)return {value:null,found:false,tried:0,illegible:false};
+    const c=driveChooseParsed([{text:txt}],validate);
+    return {value:c.value,found:true,tried:1,illegible:!c.used};
+  }
+  const cands=[];
+  for(const d of docs.slice(0,12)){
+    let txt=null;
+    try{ txt=new TextDecoder('utf-8').decode(await driveReadBytes(name,d.size>=0?d.size:null,d.docId)) }
+    catch(e){ txt=null }
+    cands.push({text:txt,doc:d});
+    const c=driveChooseParsed(cands,validate);
+    if(c.used)return {value:c.value,found:true,tried:c.tried,illegible:false,variants:docs.length};
+  }
+  return {value:null,found:true,tried:cands.length,illegible:true,variants:docs.length};
 }
 const b64Bytes=b64=>{ const bin=atob(b64||''); const u=new Uint8Array(bin.length);
   for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i); return u };
@@ -9282,8 +9332,20 @@ function anDriveTransport(){
     baseName:(bid)=>DRIVE_FILES.base(bid), basePrefix:'minerador-anki-base-', singleBase:true,
     evSeqKey:'mf-drive-ev-seq', clearDirty:false,
     async list(){ cache=await driveList(); return cache.names },
-    async readText(name){ return driveReadText(name) },
-    async tryReadText(name){ return driveTryReadText(name) },
+    async readText(name){
+      if(/\.json$/.test(name)){
+        const r=await driveReadJson(name,v=>v&&typeof v==='object');
+        if(r.value!=null)return JSON.stringify(r.value);
+        if(!r.found)throw new Error('arquivo não encontrado na pasta: '+name);
+        throw new Error(name+' ilegível em todas as cópias da pasta');
+      }
+      return driveReadText(name) },
+    async tryReadText(name){
+      if(/\.json$/.test(name)){
+        const r=await driveReadJson(name,v=>v&&typeof v==='object');
+        return r.value!=null?JSON.stringify(r.value):null;
+      }
+      return driveTryReadText(name) },
     async writeMany(obj){ for(const n of Object.keys(obj))await driveWriteText(n,obj[n]); cache=null },
     async deleteMany(names){ for(const n of names){ try{ await safCall('safDelete',{uri:driveUri(),name:n}) }catch(e){} } cache=null } };
 }
@@ -9295,17 +9357,22 @@ async function driveMediaSync(listing,report,manual,relisted){
   const listingLoading=!!(listing&&listing.loading);
   const listingPartial=!!(listing&&listing.partial);
   const names=new Set([...present.values()].map(f=>f.name));
-  let manifest={};
-  if(names.has(DRIVE_FILES.mediaManifest)){
-    try{ manifest=JSON.parse(await driveReadText(DRIVE_FILES.mediaManifest))||{} }
-    catch(e){ throw new Error('índice de mídias do Drive ilegível; nada foi enviado') }
+  let manifest={}, manifestNote='';
+  {
+    const mr=await driveReadJson(DRIVE_FILES.mediaManifest,v=>v&&typeof v==='object'&&!Array.isArray(v));
+    if(mr.value)manifest=mr.value;
+    else if(mr.illegible)manifestNote='índice de mídias ilegível em '+mr.tried+' cópia(s) da pasta: reconstruí a partir da pasta e do registro local, sem parar a sincronização';
   }
   const regStore=driveRegStore(await driveLocalRegLoad());
   const folderUri=driveUri();
   if(!names.has(DRIVE_FILES.mediaManifest)&&(Object.keys(regStore.legacy).length>50||Object.keys((regStore.folders[folderUri]||{})).length>50)){
     /* indice nao apareceu na listagem mas o registro local conhece muitas midias:
        tenta ler o indice direto antes de concluir que nada foi enviado */
-    try{ manifest=JSON.parse(await driveReadText(DRIVE_FILES.mediaManifest))||{} }catch(e){ manifest={} }
+    if(!Object.keys(manifest).length){
+      const mr=await driveReadJson(DRIVE_FILES.mediaManifest,v=>v&&typeof v==='object'&&!Array.isArray(v));
+      if(mr.value)manifest=mr.value;
+      else if(mr.illegible&&!manifestNote)manifestNote='índice de mídias ilegível em '+mr.tried+' cópia(s) da pasta: reconstruí a partir da pasta e do registro local, sem parar a sincronização';
+    }
   }
   const regPick=driveRegForFolder(regStore,folderUri,manifest,present);
   const localReg=regPick.reg;
@@ -9410,6 +9477,8 @@ async function driveMediaSync(listing,report,manual,relisted){
   }
   if(trustedReg>50)report.push('a listagem da pasta veio parcial ('+listedMedia.toLocaleString('pt-BR')+' mídia(s) listada(s)), mas o registro local cobriu '+trustedReg.toLocaleString('pt-BR')+' mídia(s) já enviada(s): nada foi reenviado');
   report.push(diag+' · '+already.toLocaleString('pt-BR')+' já estavam · faltam '+queue.length.toLocaleString('pt-BR'));
+  if(manifestNote)report.push(manifestNote);
+  else report.push('índice lido com '+manifestBefore.toLocaleString('pt-BR')+' entrada(s)');
   if(manifestN>manifestBefore&&localN>1000)
     report.push('índice reconstruído completo a partir deste aparelho: '+manifestN.toLocaleString('pt-BR')+' mídia(s) — sincronizando no outro aparelho, ele baixa pelo índice inteiro');
   if(listingPartial&&localN<1000&&manifestBefore<listedMedia)
@@ -9444,7 +9513,7 @@ async function driveMediaSync(listing,report,manual,relisted){
         if(flushBusy)return flushChain;
         if(!force&&Date.now()-lastFlushAt<45000)return flushChain;
         manifest=driveManifestUnion(manifest,localReg);
-        const snap=JSON.stringify(manifest); changed=false; sinceFlush=0; bytesSinceFlush=0;
+        const snap=JSON.stringify(manifest); JSON.parse(snap); changed=false; sinceFlush=0; bytesSinceFlush=0;
         flushBusy=true; lastFlushAt=Date.now();
         flushChain=flushChain.then(()=>driveWriteText(DRIVE_FILES.mediaManifest,snap))
           .catch(()=>{changed=true}).finally(()=>{ flushBusy=false; });
@@ -9539,8 +9608,9 @@ async function driveMediaSync(listing,report,manual,relisted){
       +(dl.reasons&&dl.reasons.length?' ('+dl.reasons.join('; ')+')':''));
   }
   manifest=driveManifestUnion(manifest,localReg);
-  if(changed||Object.keys(manifest).length>manifestBefore)
-    await driveWriteText(DRIVE_FILES.mediaManifest,JSON.stringify(manifest));
+  if(changed||Object.keys(manifest).length>manifestBefore){
+    const snap=JSON.stringify(manifest); JSON.parse(snap); /* valida antes de gravar */
+    await driveWriteText(DRIVE_FILES.mediaManifest,snap); }
   if(regPick.adopted)localDirty=true;
   await DRV.flushLocal();
   if(big)report.push(big+' mídia(s) acima de 64 MB ficaram de fora');
@@ -9554,27 +9624,22 @@ async function driveSync(quiet,force){
     const st=await safCall('safStatus',{uri:driveUri()});
     if(!st||!st.ok)throw new Error('a pasta escolhida não está mais acessível'+(st&&st.error?' ('+st.error+')':'')+'; escolha a pasta de novo');
     const {names,dup}=await driveList();
-    // lê e valida tudo antes de escrever: leitura quebrada nunca sobrescreve.
-    // Listagem parcial nao pode esconder backup/indice: le direto pelo nome.
-    let remoteBackup=null;
-    const backupTxt=names.has(DRIVE_FILES.backup)?await driveReadText(DRIVE_FILES.backup)
-      :await driveTryReadText(DRIVE_FILES.backup);
-    if(backupTxt!=null){
-      const txt=backupTxt;
-      if(!txt.trim())throw new Error('o backup na pasta do Drive veio vazio; nada foi enviado');
-      try{ remoteBackup=JSON.parse(txt) }catch(e){ throw new Error('o backup na pasta do Drive está ilegível; nada foi enviado para não sobrescrever') }
-      if(!remoteBackup||remoteBackup.app!=='minerador-frases')throw new Error('o arquivo minerador-backup.json da pasta não é do Minerador; nada foi enviado');
-    }
-    const manifestTxt=names.has(DRIVE_FILES.mediaManifest)?await driveReadText(DRIVE_FILES.mediaManifest)
-      :await driveTryReadText(DRIVE_FILES.mediaManifest);
-    if(manifestTxt!=null){
-      try{ JSON.parse(manifestTxt) }
-      catch(e){ throw new Error('índice de mídias do Drive ilegível; nada foi enviado') }
+    const report=[];
+    // duplicado truncado nao aborta: tenta todas as copias do nome e so
+    // desiste do item ilegivel, avisando no relatorio. Listagem parcial nao
+    // pode esconder backup/indice: le direto pelo nome, variante a variante.
+    let remoteBackup=null, backupIllegible=false;
+    {
+      const br=await driveReadJson(DRIVE_FILES.backup,v=>v&&v.app==='minerador-frases');
+      if(br.value)remoteBackup=br.value;
+      else if(br.illegible){ backupIllegible=true;
+        report.push('backup leve ilegível em '+br.tried+' cópia(s) da pasta: não sobrescrevi o backup nesta sincronização, o resto sincronizou'); }
     }
     // Anki primeiro (base uma vez, depois só eventos); ele valida meta/eventos antes de escrever
     let anMsg='';
     try{ const r=await anSyncT(anDriveTransport(),true); anMsg=r&&r.msg?r.msg:'' }
-    catch(e){ if(!/Ainda não há coleção/.test(String(e&&e.message||e)))throw e }
+    catch(e){ if(!/Ainda não há coleção/.test(String(e&&e.message||e)))
+      report.push('Anki não sincronizou desta vez ('+String(e&&e.message||e).slice(0,120)+'); backup e mídias seguiram'); }
     // mescla o backup do outro aparelho (soma, não apaga; sem mexer em ajustes/chaves)
     let merged=null;
     if(remoteBackup&&remoteBackup.at!==lsGet('mf-drive-backup-at','')){
@@ -9584,11 +9649,10 @@ async function driveSync(quiet,force){
     // envia o backup leve só se mudou
     const data=backupData(); const txt=JSON.stringify(data); const hash=driveHash(txt.replace(/"at":"[^"]*"/,'"at":""'));
     let sentBackup=false;
-    if(force||merged||hash!==lsGet('mf-drive-backup-hash','')||!names.has(DRIVE_FILES.backup)){
+    if(!backupIllegible&&(force||merged||hash!==lsGet('mf-drive-backup-hash','')||!names.has(DRIVE_FILES.backup))){
       await driveWriteText(DRIVE_FILES.backup,txt);
       lsSet('mf-drive-backup-hash',hash); lsSet('mf-drive-backup-at',data.at); sentBackup=true;
     }
-    const report=[];
     const after=await driveList();
     const media=await driveMediaSync(after,report,!quiet);
     lsSet('mf-drive-at',Date.now()); lsSet('mf-drive-sent',DRV.sent);
