@@ -446,13 +446,21 @@ public class FilesPlugin extends Plugin {
        era o maior gargalo. Escrita/leitura usam o cache; safList forca atualizar. */
     private static final java.util.concurrent.ConcurrentHashMap<String, Map<String, JSObject>> SAF_CACHE =
         new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Long> SAF_CACHE_AT =
+        new java.util.concurrent.ConcurrentHashMap<>();
+    /* cancelar a enumeracao/sincronizacao pelo botao na tela */
+    private static volatile boolean SAF_CANCEL = false;
+    /* consultas ao provider rodam aqui para poder estourar tempo limite:
+       consulta travada no Drive nao pode travar a sincronizacao para sempre */
+    private static final ExecutorService SAF_Q = Executors.newCachedThreadPool();
 
     private Map<String, JSObject> safChildrenCached(Uri tree, boolean force) throws Exception {
         String key = tree.toString();
         Map<String, JSObject> hit = SAF_CACHE.get(key);
         if (hit != null && !force) return hit;
-        Map<String, JSObject> fresh = safChildren(tree, null);
+        Map<String, JSObject> fresh = safChildren(tree, null, false);
         SAF_CACHE.put(key, fresh);
+        SAF_CACHE_AT.put(key, System.currentTimeMillis());
         return fresh;
     }
 
@@ -475,17 +483,42 @@ public class FilesPlugin extends Plugin {
     private static volatile boolean SAF_LAST_PARTIAL = false;
     private static volatile int SAF_LAST_QUERIES = 0;
     private static volatile String SAF_LAST_ENUM = "";
+    private static volatile boolean SAF_LAST_TIMEDOUT = false;
+    private static volatile boolean SAF_LAST_CANCELLED = false;
+    private static volatile long SAF_LAST_ELAPSED = 0;
 
     /* estado de uma enumeracao da pasta: junta varias consultas (paginas,
        ordenacoes, particoes por prefixo) sem contar o mesmo documento duas
        vezes; duplicado de verdade = mesmo nome normalizado, outro docId,
        e vale o mais recente. */
-    private static class SafEnum {
+    private class SafEnum {
         final Map<String, JSObject> out = new java.util.concurrent.ConcurrentHashMap<>();
         final Set<String> docIds = java.util.Collections.synchronizedSet(new HashSet<String>());
         int dup = 0, queries = 0;
-        boolean loading = false, partial = false;
+        boolean loading = false, partial = false, timedOut = false, cancelled = false;
         String how = "";
+        final long t0 = System.currentTimeMillis();
+        /* teto total da enumeracao: passou disso, segue com o que enumerou */
+        final long deadline = t0 + 150000;
+        long lastNotify = 0;
+        boolean expired() {
+            if (SAF_CANCEL) { cancelled = true; return true; }
+            if (System.currentTimeMillis() > deadline) { timedOut = true; return true; }
+            return false;
+        }
+        void progress(String stage) {
+            long now = System.currentTimeMillis();
+            if (now - lastNotify < 700) return;
+            lastNotify = now;
+            try {
+                JSObject r = new JSObject();
+                r.put("stage", stage);
+                r.put("seen", docIds.size());
+                r.put("queries", queries);
+                r.put("secs", (now - t0) / 1000);
+                notifyListeners("safProgress", r);
+            } catch (Exception e) { /* progresso e so exibicao */ }
+        }
         synchronized int merge(List<JSObject> rows) {
             int added = 0;
             for (JSObject o : rows) {
@@ -502,11 +535,30 @@ public class FilesPlugin extends Plugin {
                     if (o.optLong("modified", 0) >= old.optLong("modified", 0)) out.put(key, o);
                 }
             }
+            if (added > 0) progress("enumerando");
             return added;
         }
     }
 
-    private List<JSObject> safQueryRows(Uri uri, Bundle b, SafEnum st) throws Exception {
+    private List<JSObject> safQueryRows(final Uri uri, final Bundle b, final SafEnum st) throws Exception {
+        /* tempo limite por consulta (30s, ou o que resta do teto total):
+           consulta lenta e abandonada e a enumeracao segue parcial */
+        long remain = st.deadline - System.currentTimeMillis();
+        if (remain <= 0) { st.expired(); throw new Exception("enumeracao estourou o tempo limite"); }
+        java.util.concurrent.Future<List<JSObject>> fut = SAF_Q.submit(
+            new java.util.concurrent.Callable<List<JSObject>>() {
+                public List<JSObject> call() throws Exception { return safQueryRowsRaw(uri, b, st); }
+            });
+        try {
+            return fut.get(Math.min(30000, remain), java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            fut.cancel(true);
+            st.timedOut = true;
+            throw new Exception("consulta ao Drive demorou demais e foi abandonada");
+        }
+    }
+
+    private List<JSObject> safQueryRowsRaw(Uri uri, Bundle b, SafEnum st) throws Exception {
         String[] proj = new String[] {
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -549,6 +601,7 @@ public class FilesPlugin extends Plugin {
     private boolean safPaged(Uri children, String sortCol, int direction, SafEnum st) {
         final int PAGE = 500;
         for (int page = 0; page < 60; page++) {
+            if (st.expired()) return false;
             List<JSObject> rows;
             try {
                 if (Build.VERSION.SDK_INT >= 26) {
@@ -645,13 +698,14 @@ public class FilesPlugin extends Plugin {
         final int CAP = 900, BUDGET = 1400;
         java.util.ArrayDeque<String> queue = new java.util.ArrayDeque<>();
         queue.add("minerador-media-");
-        ExecutorService pool = Executors.newFixedThreadPool(8);
+        ExecutorService pool = Executors.newFixedThreadPool(16);
         boolean complete = true;
         try {
             while (!queue.isEmpty()) {
-                if (st.queries > BUDGET) { complete = false; break; }
+                if (st.queries > BUDGET || st.expired()) { complete = false; break; }
+                st.progress("enumerando");
                 final List<String> batch = new ArrayList<>();
-                while (!queue.isEmpty() && batch.size() < 32) batch.add(queue.poll());
+                while (!queue.isEmpty() && batch.size() < 48) batch.add(queue.poll());
                 List<java.util.concurrent.Future<List<JSObject>>> futs = new ArrayList<>();
                 for (final String prefix : batch) {
                     futs.add(pool.submit(new java.util.concurrent.Callable<List<JSObject>>() {
@@ -661,7 +715,11 @@ public class FilesPlugin extends Plugin {
                 for (int i = 0; i < batch.size(); i++) {
                     String prefix = batch.get(i);
                     List<JSObject> rows = null;
-                    try { rows = futs.get(i).get(); } catch (Exception e) { rows = null; }
+                    try {
+                        long remain = st.deadline - System.currentTimeMillis();
+                        rows = futs.get(i).get(Math.max(1000, Math.min(35000, remain)),
+                            java.util.concurrent.TimeUnit.MILLISECONDS);
+                    } catch (Exception e) { rows = null; if (st.expired()) complete = false; }
                     if (rows == null) { complete = false; continue; }
                     st.merge(rows);
                     if (rows.size() >= CAP) {
@@ -671,7 +729,7 @@ public class FilesPlugin extends Plugin {
                 }
             }
         } finally {
-            pool.shutdown();
+            pool.shutdownNow();
         }
         return complete;
     }
@@ -683,14 +741,35 @@ public class FilesPlugin extends Plugin {
         outras pontas; (3) particao das midias por prefixo de nome (LIKE),
         subdividindo ate cada folha caber no teto. SAF_LAST_PARTIAL diz se
         mesmo assim pode ter ficado arquivo fora. */
-    private Map<String, JSObject> safChildren(Uri tree, int[] dupCount) throws Exception {
+    private Map<String, JSObject> safChildren(Uri tree, int[] dupCount, boolean light) throws Exception {
         String treeDoc = DocumentsContract.getTreeDocumentId(tree);
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeDoc);
         SafEnum st = new SafEnum();
-        boolean complete = safPaged(children,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            ContentResolver.QUERY_SORT_DIRECTION_ASCENDING, st);
-        st.how = "paginas por nome";
+        boolean complete;
+        if (light) {
+            /* modo leve: so a primeira pagina ordenada por nome (backup, meta,
+               eventos e indice vem antes das midias). Usado quando indice +
+               registro local ja resolvem as midias: enumerar 10 mil arquivos
+               a cada sincronizacao era o que parecia travamento. */
+            try {
+                Bundle b = new Bundle();
+                if (Build.VERSION.SDK_INT >= 26) {
+                    b.putInt(ContentResolver.QUERY_ARG_LIMIT, 500);
+                    b.putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS,
+                        new String[] { DocumentsContract.Document.COLUMN_DISPLAY_NAME });
+                    b.putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION,
+                        ContentResolver.QUERY_SORT_DIRECTION_ASCENDING);
+                }
+                st.merge(safQueryRows(children, Build.VERSION.SDK_INT >= 26 ? b : null, st));
+            } catch (Exception e) { /* segue parcial */ }
+            complete = false;
+            st.how = "leve (indice+registro)";
+        } else {
+            complete = safPaged(children,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                ContentResolver.QUERY_SORT_DIRECTION_ASCENDING, st);
+            st.how = "paginas por nome";
+        }
         if (!complete && st.docIds.size() >= 900) {
             safPaged(children, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                 ContentResolver.QUERY_SORT_DIRECTION_DESCENDING, st);
@@ -708,6 +787,11 @@ public class FilesPlugin extends Plugin {
         SAF_LAST_PARTIAL = st.partial;
         SAF_LAST_QUERIES = st.queries;
         SAF_LAST_ENUM = st.how;
+        SAF_LAST_TIMEDOUT = st.timedOut;
+        SAF_LAST_CANCELLED = st.cancelled;
+        SAF_LAST_ELAPSED = System.currentTimeMillis() - st.t0;
+        st.lastNotify = 0;
+        st.progress("enumerado");
         if (dupCount != null) dupCount[0] = st.dup;
         if (st.out.isEmpty() && st.queries == 0)
             throw new Exception("nao consegui listar a pasta escolhida");
@@ -739,9 +823,10 @@ public class FilesPlugin extends Plugin {
     }
 
     private JSObject safCacheFind(Uri tree, String name) {
-        Map<String, JSObject> cache;
-        try { cache = safChildrenCached(tree, false); }
-        catch (Exception e) { return null; }
+        /* so o cache: procurar um nome nao pode disparar a enumeracao
+           inteira da pasta (10 mil arquivos) */
+        Map<String, JSObject> cache = SAF_CACHE.get(tree.toString());
+        if (cache == null) return null;
         JSObject doc = cache.get(name);
         if (doc != null) return doc;
         String key = safNameKey(name);
@@ -885,10 +970,11 @@ public class FilesPlugin extends Plugin {
                 for (android.content.UriPermission p : getContext().getContentResolver().getPersistedUriPermissions()) {
                     if (p.getUri().equals(tree) && p.isReadPermission() && p.isWritePermission()) perm = true;
                 }
-                Map<String, JSObject> kids = safChildren(tree, null);
+                /* status nao enumera a pasta: enumerar 10 mil arquivos so
+                   para conferir a permissao parecia travamento */
                 r.put("ok", true);
                 r.put("persisted", perm);
-                r.put("files", kids.size());
+                r.put("files", -1);
                 String name = safDocName(tree, DocumentsContract.getTreeDocumentId(tree));
                 r.put("name", name == null ? "" : name);
             } catch (Exception e) {
@@ -900,14 +986,40 @@ public class FilesPlugin extends Plugin {
     }
 
     @PluginMethod
+    @PluginMethod
+    public void safCancel(final PluginCall call) {
+        SAF_CANCEL = true;
+        call.resolve(new JSObject());
+    }
+
+    @PluginMethod
     public void safList(final PluginCall call) {
         final String s = call.getString("uri");
+        final boolean light = Boolean.TRUE.equals(call.getBoolean("light", false));
+        final int maxAgeSec = call.getInt("maxAgeSec", 0);
         SAF.execute(() -> {
             try {
                 if (s == null) throw new Exception("sem pasta escolhida");
+                SAF_CANCEL = false;
                 int[] dup = new int[1];
-                Map<String, JSObject> kids = safChildren(Uri.parse(s), dup);
-                SAF_CACHE.put(s, kids);
+                Map<String, JSObject> kids;
+                Long cachedAt = SAF_CACHE_AT.get(s);
+                if (!light && maxAgeSec > 0 && cachedAt != null
+                        && System.currentTimeMillis() - cachedAt < maxAgeSec * 1000L
+                        && SAF_CACHE.get(s) != null) {
+                    kids = SAF_CACHE.get(s);
+                    SAF_LAST_ENUM = "cache da enumeracao anterior";
+                    SAF_LAST_PARTIAL = false;
+                    SAF_LAST_TIMEDOUT = false;
+                    SAF_LAST_CANCELLED = false;
+                    SAF_LAST_ELAPSED = 0;
+                } else {
+                    kids = safChildren(Uri.parse(s), dup, light);
+                    if (!light) {
+                        SAF_CACHE.put(s, kids);
+                        SAF_CACHE_AT.put(s, System.currentTimeMillis());
+                    }
+                }
                 JSArray out = new JSArray();
                 for (JSObject o : kids.values()) out.put(o);
                 JSObject r = new JSObject();
@@ -917,6 +1029,9 @@ public class FilesPlugin extends Plugin {
                 r.put("partial", SAF_LAST_PARTIAL);
                 r.put("queries", SAF_LAST_QUERIES);
                 r.put("enum", SAF_LAST_ENUM);
+                r.put("timedOut", SAF_LAST_TIMEDOUT);
+                r.put("cancelled", SAF_LAST_CANCELLED);
+                r.put("elapsedMs", SAF_LAST_ELAPSED);
                 call.resolve(r);
             } catch (Exception e) {
                 call.reject("nao consegui listar a pasta: " + e.getMessage());
