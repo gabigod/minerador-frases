@@ -1530,9 +1530,11 @@ public class FilesPlugin extends Plugin {
     /**
      * HTTP para a sincronizacao com o AnkiWeb: o WebView nao pode falar com o
      * servidor (CORS e cabecalhos proprios), entao o Android faz a chamada.
-     * Nao segue redirecionamento sozinho: trata 301/302/307/308 na mao,
-     * preservando metodo, corpo e cabecalhos (o AnkiWeb usa 308 para mandar
-     * para o servidor certo da conta). Corpo vai e volta em base64.
+     * Nao segue redirecionamento: devolve status e Location para o JS.
+     * O 308 do AnkiWeb nao aponta para o destino da chamada, e sim para a
+     * raiz do servidor atribuido a conta; quem chama guarda esse endereco
+     * como endpoint novo e repete a mesma chamada nele. Seguir o 308 com
+     * POST na raiz devolve 405 do nginx. Corpo vai e volta em base64.
      * So aceita https em ankiweb.net ou subdominio dele.
      */
     @PluginMethod
@@ -1548,7 +1550,7 @@ public class FilesPlugin extends Plugin {
                 byte[] body = body64 == null || body64.isEmpty()
                         ? new byte[0] : Base64.decode(body64, Base64.DEFAULT);
                 String url = url0;
-                for (int hop = 0; hop <= 5; hop++) {
+                {
                     URL u = new URL(url);
                     String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.US);
                     if (!"https".equals(u.getProtocol())
@@ -1577,13 +1579,6 @@ public class FilesPlugin extends Plugin {
                         }
                     }
                     int status = c.getResponseCode();
-                    if ((status == 301 || status == 302 || status == 307 || status == 308) && hop < 5) {
-                        String loc = c.getHeaderField("Location");
-                        c.disconnect();
-                        if (loc == null || loc.isEmpty()) throw new Exception("redirecionamento sem destino");
-                        url = new URL(u, loc).toString();
-                        continue;
-                    }
                     InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
                     ByteArrayOutputStream out = new ByteArrayOutputStream();
                     if (in != null) {
@@ -1614,7 +1609,6 @@ public class FilesPlugin extends Plugin {
                     call.resolve(r);
                     return;
                 }
-                throw new Exception("redirecionou demais");
             } catch (Exception e) {
                 String m = e.getMessage();
                 call.reject(m == null ? String.valueOf(e) : m);

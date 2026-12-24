@@ -4356,7 +4356,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.24-1830'; let NATVER='';
+const APPVER='2026.12.24-1545'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -10135,8 +10135,12 @@ function createClient(env){
     report.bytesDown+=(r.body?r.body.length:0);
     return r;
   }
-  /* POST {endpoint}sync/<método> ou msync/<método>; segue 308/301/302/307
-     preservando método, corpo e cabeçalhos, e guarda o endpoint novo. */
+  /* POST {endpoint}sync/<método> ou msync/<método>. O 308 do AnkiWeb NÃO é
+     um redirect comum: o Location é o endereço raiz do servidor atribuído à
+     conta (ex.: https://sync10.ankiweb.net/), não o destino da chamada.
+     Como o cliente oficial (meta_with_redirect), guardamos esse endereço como
+     endpoint novo e repetimos a MESMA chamada nele. Fazer POST na raiz que
+     veio no Location devolve 405 do nginx — foi o erro da build 250. */
   async function call(path,payload,opts){
     opts=opts||{};
     let body;
@@ -10149,10 +10153,15 @@ function createClient(env){
       const r=await rawHttp(url,headers,body);
       const hdrs={}; for(const [k,v] of Object.entries(r.headers||{}))hdrs[String(k).toLowerCase()]=v;
       if([301,302,307,308].includes(r.status)&&hdrs.location){
-        if(hop===5)throw new Error('o AnkiWeb redirecionou demais');
-        url=new URL(hdrs.location,url).href;
-        const m=url.match(/^(https:\/\/[^/]+\/)(?:sync|msync)\//);
-        if(m&&state){ state.endpoint=m[1]; await saveState() }
+        if(hop===5)throw new Error('o AnkiWeb redirecionou demais em '+path);
+        const loc=new URL(hdrs.location,url);
+        /* Location pode ser a raiz do servidor novo ou já vir com
+           sync/<método> ou msync/<método>: nos dois casos o endpoint é a
+           parte antes disso, e a chamada se repete inteira nele. */
+        const m=loc.href.match(/^(https:\/\/[^/]+\/(?:[^?#]*?\/)?)(?:sync|msync)\//);
+        const base=m?m[1]:(loc.origin+loc.pathname).replace(/\/?$/,'/');
+        if(state){ state.endpoint=base; await saveState() }
+        url=base.replace(/\/?$/,'/')+path;
         continue;
       }
       if(r.finalUrl){
@@ -10171,8 +10180,10 @@ function createClient(env){
         throw new Error('a sessão do AnkiWeb expirou; entre de novo com e-mail e senha');
       }
       if(r.status<200||r.status>=300){
+        let host=''; try{ host=new URL(url).host }catch(e){}
         const txt=TD2.decode(bytes.subarray(0,300)).trim();
-        throw new Error('AnkiWeb respondeu HTTP '+r.status+(txt?': '+txt:''));
+        const detail=(txt&&!txt.startsWith('<'))?': '+txt.replace(/\s+/g,' ').slice(0,160):'';
+        throw new Error('AnkiWeb respondeu HTTP '+r.status+' em '+path+(host?' ('+host+')':'')+detail);
       }
       if(opts.rawResponse)return bytes;
       const txt=TD2.decode(bytes).trim();
