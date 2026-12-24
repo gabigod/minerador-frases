@@ -4356,7 +4356,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.24-1545'; let NATVER='';
+const APPVER='2026.12.24-1552'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -10149,8 +10149,18 @@ function createClient(env){
     const headers={'anki-sync':JSON.stringify({v:11,k:(state&&state.hkey)||'',c:CLIENT,s:session}),
       'Content-Type':'application/octet-stream'};
     let url=endpoint().replace(/\/?$/,'/')+path;
+    let retried5xx=false;
     for(let hop=0;hop<=5;hop++){
       const r=await rawHttp(url,headers,body);
+      /* 502/503/504 costuma ser transitório (proxy do AnkiWeb): uma nova
+         tentativa com espera curta. As chamadas daqui são idempotentes ou
+         repetíveis sem duplicar (mesmos objetos/USN), então repetir é seguro. */
+      if([502,503,504].includes(r.status)&&!retried5xx){
+        retried5xx=true;
+        status('O AnkiWeb respondeu '+r.status+'; tentando de novo…');
+        await (env.sleep?env.sleep(900):new Promise(res=>setTimeout(res,900)));
+        hop--; continue;
+      }
       const hdrs={}; for(const [k,v] of Object.entries(r.headers||{}))hdrs[String(k).toLowerCase()]=v;
       if([301,302,307,308].includes(r.status)&&hdrs.location){
         if(hop===5)throw new Error('o AnkiWeb redirecionou demais em '+path);
@@ -10278,7 +10288,7 @@ function createClient(env){
       [...work.models.values()].some(m=>mergeFirst||isDirty(m,lastSyncMs))||
       [...work.decks.values()].some(d=>!d.dyn&&(mergeFirst||isDirty(d,lastSyncMs)))||
       [...work.dconf.values()].some(d=>mergeFirst||isDirty(d,lastSyncMs));
-    const lnewer=mergeFirst||(hasDirty&&(meta.mod||0)<=(state.mod||0));
+    const lnewer=!opts.keepServerConf&&(mergeFirst||(hasDirty&&(meta.mod||0)<=(state.mod||0)));
     let started=false;
     try{
       status('Comparando com o AnkiWeb…');
@@ -10378,7 +10388,7 @@ function createClient(env){
       state.lastSyncMs=Math.max(nowMs(),...[...work.notes.values(),...work.cards.values()].map(o=>o._t||0));
       state.everSynced=true;
       await saveState();
-      report.mode=mergeFirst?'mescla':'incremental';
+      report.mode=opts.modeLabel||(mergeFirst?'mescla':'incremental');
       report.upNotes+=upNotes; report.upCards+=upCards; report.upRev+=upRev;
       report.downNotes+=downNotes; report.downCards+=downCards; report.downRev+=downRev;
       return work;
@@ -10409,6 +10419,127 @@ function createClient(env){
     report.mode='download completo';
     report.downNotes+=col.notes.size; report.downCards+=col.cards.size;
     return col;
+  }
+
+  /* Mescla do jeito que Gabriel pediu: a coleção do AnkiWeb fica como está
+     (ela é a base, baixada inteira) e o que só existe neste aparelho entra
+     num baralho "Minerador". Depois sobe só esse incremental — nada de
+     upload completo, que o servidor recusou com HTTP 502. É o equivalente
+     a importar um .apkg por cima da coleção do servidor: dedupe por GUID
+     e, faltando GUID, por campos+modelo; o que já está lá não é tocado. */
+  async function mergeIntoServer(localCol,meta){
+    status('Baixando a coleção do AnkiWeb para mesclar…');
+    const bytes=await syncCall('download',{},{rawResponse:true});
+    if(!bytes||bytes.length<100)throw new Error('o AnkiWeb mandou uma coleção vazia ou inválida');
+    const base=await env.readDb(bytes);
+    if(!base)throw new Error('não consegui ler a coleção baixada do AnkiWeb');
+    const mergeNow=nowMs(), mergeSec=Math.floor(mergeNow/1000);
+    /* base = servidor, limpa: nada dela volta como "modificação" */
+    base.graves=base.graves||{}; base.gravesAck={};
+    for(const k of Object.keys(base.graves))base.gravesAck[k]=true;
+    for(const n of base.notes.values()){ n._t=0; n.usn=meta.usn|0 }
+    for(const c of base.cards.values()){ c._t=0; c.usn=meta.usn|0 }
+    for(const r of base.revlog)r.usn=meta.usn|0;
+    for(const m of base.models.values()){ m._t=0; m.usn=meta.usn|0 }
+    for(const d of base.decks.values()){ d._t=0; d.usn=meta.usn|0 }
+    for(const d of base.dconf.values()){ d._t=0; d.usn=meta.usn|0 }
+    base.scm=meta.scm; base.mod=meta.mod; base.ls=meta.mod; base.usn=meta.usn|0;
+    /* ids novos sem colidir com nada dos dois lados */
+    let nextId=Math.max(mergeNow,
+      ...[...base.notes.keys(),...base.cards.keys(),...base.models.keys(),...base.decks.keys()],0)+1;
+    const freshId=used=>{ let id=nextId++; while(used.has(id))id=nextId++; return id };
+    /* baralho Minerador: usa o que já existir, cria se não houver */
+    let deck=[...base.decks.values()].find(d=>!d.dyn&&String(d.name||'').trim().toLowerCase()==='minerador');
+    if(!deck){
+      deck={id:freshId(base.decks),name:'Minerador',mod:mergeSec,usn:-1,_t:mergeNow,conf:1,desc:'',
+        collapsed:false,browserCollapsed:false,extendNew:0,extendRev:0,
+        common:{lastDayStudied:0,newStudied:0,reviewStudied:0,msStudied:0,learnStudied:0}};
+      base.decks.set(deck.id,deck);
+    }
+    /* modelos: reaproveita o do servidor quando é o mesmo; senão importa */
+    const modelShape=m=>String(m.name||'')+'\x1e'+(m.flds||[]).map(f=>f.name).join('\x1f')+
+      '\x1e'+(m.tmpls||[]).map(t=>t.name).join('\x1f');
+    const modelMap=new Map();
+    function mapModel(localMid){
+      if(modelMap.has(localMid))return modelMap.get(localMid);
+      const lm=localCol.models.get(localMid);
+      let mapped=localMid;
+      if(lm){
+        const sameId=base.models.get(localMid);
+        if(sameId&&modelShape(sameId)===modelShape(lm))mapped=localMid;
+        else{
+          const sameShape=[...base.models.values()].find(m=>modelShape(m)===modelShape(lm));
+          if(sameShape)mapped=sameShape.id;
+          else{
+            const imp=clone(lm);
+            imp.id=sameId?freshId(base.models):localMid;
+            if([...base.models.values()].some(m=>m.name===imp.name))imp.name=imp.name+' (Minerador)';
+            imp.mod=mergeSec; imp.usn=-1; imp._t=mergeNow; delete imp._raw;
+            for(const t of imp.tmpls||[])t.did=0;
+            base.models.set(imp.id,imp);
+            mapped=imp.id;
+          }
+        }
+      }
+      modelMap.set(localMid,mapped);
+      return mapped;
+    }
+    /* o que já está no servidor, para não duplicar nem tocar */
+    const serverGuids=new Set(), serverSigs=new Set();
+    for(const n of base.notes.values()){
+      if(n.guid)serverGuids.add(n.guid);
+      const m=base.models.get(n.mid);
+      serverSigs.add((m?m.name:'')+'\x1e'+(n.flds||[]).join('\x1f'));
+    }
+    const localCardsByNote=new Map();
+    for(const c of localCol.cards.values()){
+      const a=localCardsByNote.get(c.nid)||[]; a.push(c); localCardsByNote.set(c.nid,a);
+    }
+    const baseRevIds=new Set(base.revlog.map(r=>r.id));
+    const localRevByCard=new Map();
+    for(const r of localCol.revlog){
+      const a=localRevByCard.get(r.cid)||[]; a.push(r); localRevByCard.set(r.cid,a);
+    }
+    let impNotes=0,impCards=0,impRev=0,skipped=0;
+    status('Importando o que falta para o baralho Minerador…');
+    for(const ln of localCol.notes.values()){
+      const lm=localCol.models.get(ln.mid);
+      const sig=(lm?lm.name:'')+'\x1e'+(ln.flds||[]).join('\x1f');
+      if((ln.guid&&serverGuids.has(ln.guid))||serverSigs.has(sig)){ skipped++; continue }
+      const note=clone(ln);
+      note.id=base.notes.has(ln.id)?freshId(base.notes):ln.id;
+      note.mid=mapModel(ln.mid);
+      note.usn=-1; note._t=mergeNow;
+      base.notes.set(note.id,note);
+      if(note.guid)serverGuids.add(note.guid);
+      serverSigs.add(sig);
+      impNotes++;
+      for(const lc of localCardsByNote.get(ln.id)||[]){
+        const card=clone(lc);
+        card.id=base.cards.has(lc.id)?freshId(base.cards):lc.id;
+        card.nid=note.id; card.did=deck.id; card.odid=0; card.odue=0;
+        if(card.queue===4)card.queue=card.type===1||card.type===3?(card.due>1e9?1:3):card.type===0?0:2;
+        card.usn=-1; card._t=mergeNow;
+        base.cards.set(card.id,card);
+        impCards++;
+        for(const lr of localRevByCard.get(lc.id)||[]){
+          if(baseRevIds.has(lr.id))continue;
+          baseRevIds.add(lr.id);
+          base.revlog.push({...clone(lr),cid:card.id,usn:-1});
+          impRev++;
+        }
+      }
+    }
+    base.revlog.sort((a,b)=>a.id-b.id);
+    report.mergeImported=impNotes; report.mergeSkipped=skipped;
+    status('Mescla: '+impNotes.toLocaleString('pt-BR')+' notas novas no baralho Minerador, '+
+      skipped.toLocaleString('pt-BR')+' já estavam no AnkiWeb. Enviando só as novas…');
+    /* linha de base = servidor neste meta; o incremental sobe só o importado.
+       Se a conferência não fechar, o abort desfaz no servidor e a coleção
+       local original continua intacta (nada foi salvo aqui ainda). */
+    state.colUsn=meta.usn|0; state.scm=meta.scm; state.mod=meta.mod; state.ls=meta.mod;
+    state.lastSyncMs=mergeNow-1;
+    return incremental(base,meta,{keepServerConf:true,modeLabel:'mescla'});
   }
 
   async function fullUpload(col,meta){
@@ -10660,12 +10791,13 @@ function createClient(env){
     let col=await env.loadCol();
     const localHas=!!(col&&(col.cards.size||col.notes.size));
     let work=col, didCollection=false;
+    const fullOptions=[
+      {v:'merge',t:'Mesclar (recomendado)',sub:'Mantém o AnkiWeb como está e cria o que falta num baralho Minerador'},
+      {v:'upload',t:'Substituir o AnkiWeb pelo aparelho',sub:'Apaga a coleção do AnkiWeb e sobe a daqui inteira'},
+      {v:'download',t:'Substituir o aparelho pelo AnkiWeb',sub:'Apaga a coleção daqui e baixa a de lá inteira'},
+      {v:null,t:'Cancelar'}];
     const chooseFull=async(title,text)=>{
-      const v=await env.choose({title,text,options:[
-        {v:'merge',t:'Mesclar os dois (recomendado se é o mesmo baralho)',sub:'Junta o daqui com o do AnkiWeb; em conflito fica o mais novo'},
-        {v:'upload',t:'Manter o deste aparelho',sub:'Apaga o do AnkiWeb e sobe a coleção daqui inteira'},
-        {v:'download',t:'Manter o do AnkiWeb',sub:'Apaga a coleção daqui e baixa a de lá inteira'},
-        {v:null,t:'Cancelar'}]});
+      const v=await env.choose({title,text,options:fullOptions});
       return v;
     };
     if(!state.everSynced){
@@ -10686,15 +10818,12 @@ function createClient(env){
         if(v==='upload'){ work=await fullUpload(col,meta); didCollection=true }
         else if(v==='download'){ work=await fullDownload(meta); didCollection=true }
         else{
-          try{ work=await incremental(col,meta,{mergeFirst:true}); didCollection=true }
+          try{ work=await mergeIntoServer(col,meta); didCollection=true }
           catch(e){
             if(!e.awSanity)throw e;
             const v2=await env.choose({title:'A mescla não fechou',
-              text:'A conferência de contagens não bateu, então desfiz a mescla e nada mudou aqui. Escolha qual coleção manter inteira:',
-              options:[
-                {v:'upload',t:'Manter o deste aparelho',sub:'Apaga o do AnkiWeb e sobe a coleção daqui inteira'},
-                {v:'download',t:'Manter o do AnkiWeb',sub:'Apaga a coleção daqui e baixa a de lá inteira'},
-                {v:null,t:'Cancelar'}]});
+              text:'A conferência de contagens não bateu, então desfiz a mescla e nada mudou aqui nem no AnkiWeb. Escolha qual coleção manter inteira:',
+              options:fullOptions.filter(o=>o.v!=='merge')});
             if(!v2)return {...report,mode:'cancelado',ms:nowMs()-report.t0};
             /* meta pode ter mudado com a tentativa: confere de novo */
             const meta2=await syncCall('meta',{v:11,cv:CLIENT});
@@ -10715,13 +10844,11 @@ function createClient(env){
       if(col)await env.backupLocal();
       const v=await env.choose({title:'A coleção mudou de formato',
         text:'O AnkiWeb e este aparelho estão com versões incompatíveis da coleção (isso acontece ao restaurar um backup ou trocar de conta). '+
-          'Guardei uma cópia de segurança da coleção daqui. Qual coleção manter inteira?',
-        options:[
-          {v:'upload',t:'Manter o deste aparelho',sub:'Apaga o do AnkiWeb e sobe a coleção daqui inteira'},
-          {v:'download',t:'Manter o do AnkiWeb',sub:'Apaga a coleção daqui e baixa a de lá inteira'},
-          {v:null,t:'Cancelar'}]});
+          'Guardei uma cópia de segurança da coleção daqui. O que você quer fazer?',
+        options:fullOptions});
       if(!v)return {...report,mode:'cancelado',ms:nowMs()-report.t0};
-      work=v==='upload'?await fullUpload(col||await env.createEmpty(),meta):await fullDownload(meta);
+      work=v==='merge'?await mergeIntoServer(col||await env.createEmpty(),meta)
+        :v==='upload'?await fullUpload(col||await env.createEmpty(),meta):await fullDownload(meta);
       didCollection=true;
     }else{
       const lastSyncMs=state.lastSyncMs||0;
@@ -10888,6 +11015,8 @@ function awReportText(r){
   const parts=[];
   if(r.mode==='em dia'&&!r.upMedia&&!r.downMedia)parts.push('Já estava tudo em dia com o AnkiWeb.');
   else parts.push('Sincronizado com o AnkiWeb ('+r.mode+').');
+  if(r.mergeImported!=null)parts.push('O AnkiWeb ficou como estava; '+r.mergeImported.toLocaleString('pt-BR')+' notas que faltavam entraram no baralho Minerador'+
+    (r.mergeSkipped?' e '+r.mergeSkipped.toLocaleString('pt-BR')+' já estavam lá':'')+'.');
   if(r.upCards||r.upNotes)parts.push('Subiram '+r.upCards.toLocaleString('pt-BR')+' cartões e '+r.upNotes.toLocaleString('pt-BR')+' notas.');
   if(r.downCards||r.downNotes)parts.push('Baixaram '+r.downCards.toLocaleString('pt-BR')+' cartões e '+r.downNotes.toLocaleString('pt-BR')+' notas.');
   if(r.upMedia)parts.push('Mídias enviadas: '+r.upMedia.toLocaleString('pt-BR')+' ('+awFmtBytes(r.upMediaBytes)+').');
