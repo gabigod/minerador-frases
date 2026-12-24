@@ -929,7 +929,7 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
           <div id="awAcct" hidden>
             <div class="note" id="awWho"></div>
           </div>
-          <div class="row"><button class="btn pri" id="awSync">Sincronizar com o AnkiWeb</button><button class="btn" id="awCancel" hidden>Cancelar</button><button class="btn" id="awOut">Sair</button><button class="btn" id="awRestore" hidden>Restaurar cópia pré-AnkiWeb</button></div>
+          <div class="row"><button class="btn pri" id="awSync">Sincronizar com o AnkiWeb</button><button class="btn" id="awCancel" hidden>Cancelar</button><button class="btn" id="awOut">Sair</button><button class="btn" id="awMediaFix">Conferir e reenviar mídias</button><button class="btn" id="awRestore" hidden>Restaurar cópia pré-AnkiWeb</button></div>
           <div class="note" id="awRes"></div>
           <h3>Cores das palavras</h3>
           <div class="row"><button class="btn" id="akRef">Atualizar as cores</button><button class="btn" id="akOpenAnki">Abrir o Anki</button></div>
@@ -4356,7 +4356,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.24-1652'; let NATVER='';
+const APPVER='2026.12.24-1730'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -10738,7 +10738,8 @@ function createClient(env){
   }
 
   /* ---------------- mídia ---------------- */
-  async function mediaSync(col){
+  async function mediaSync(col,opts){
+    opts=opts||{}; const forceAudit=!!opts.forceAudit||!!state.mediaAuditNeeded;
     const M=env.media;
     if(!M)return;
     status('Conferindo as mídias…');
@@ -10746,8 +10747,19 @@ function createClient(env){
     const serverUsn=(begin&&begin.usn)|0;
     state.mediaReg=state.mediaReg||{};
     const reg=state.mediaReg;
-    const wanted=new Set(await M.wanted(col));
     const localNames=new Set(await M.list());
+    const wantedRaw=new Set(await M.wanted(col));
+    const wanted=new Set();
+    for(const n of wantedRaw){
+      let dec=n; try{ dec=decodeURIComponent(n) }catch(e){}
+      /* nota pode referenciar codificado e o arquivo local estar decodificado
+         (ou o contrário): um nome só, preferindo o que existe aqui */
+      if(localNames.has(n))wanted.add(n);
+      else if(localNames.has(dec))wanted.add(dec);
+      else if(![...wanted].some(w=>{ try{ return decodeURIComponent(w)===dec }catch(e){ return w===dec } }))wanted.add(dec);
+    }
+    report.mediaWanted=wanted.size; report.mediaLocal=[...wanted].filter(n=>localNames.has(n)).length;
+    report.mediaAlready=0; report.mediaMissingLocal=0; report.mediaMissingNames=[]; report.mediaAudit=forceAudit;
     const shaCache=new Map(), sizeCache=new Map();
     async function localInfo(name){
       if(sizeCache.has(name))return sizeCache.get(name);
@@ -10763,7 +10775,7 @@ function createClient(env){
       const info=await localInfo(name);
       let sha=null;
       if(info){
-        if(reg[name]&&info.size!=null&&reg[name].size===info.size)sha=reg[name].sha1;
+        if(!forceAudit&&reg[name]&&info.size!=null&&reg[name].size===info.size)sha=reg[name].sha1;
         else{
           const bytes=await M.get(name);
           if(bytes){ sha=env.sha1?await env.sha1(bytes):sha1Bytes(bytes); info.size=bytes.length }
@@ -10773,8 +10785,29 @@ function createClient(env){
     }
     const t0=nowMs(); let doneFiles=0;
     const rate=()=>{ const s=(nowMs()-t0)/1000; return s>2&&doneFiles?' · '+Math.round(doneFiles/s*60)+' arquivos/min':'' };
+    /* Auditoria completa (botão ou sanidade divergente): pergunta ao
+       servidor, via mediaChanges desde o início, o que ele realmente tem.
+       O registro local pode mentir (tentativas que falharam no meio
+       marcaram arquivo como enviado); quem manda é o servidor. */
+    let serverMap=null;
+    if(forceAudit){
+      status('Conferindo no AnkiWeb quais mídias ele realmente tem…');
+      serverMap=new Map(); let from=0, guard=0;
+      for(;;){
+        checkCancel(report);
+        const entries=await mediaCall('mediaChanges',{lastUsn:from});
+        if(!entries||!entries.length)break;
+        let mx=from;
+        for(const [name,usn,sha] of entries){ mx=Math.max(mx,usn|0); if(sha==='')serverMap.delete(name); else serverMap.set(name,sha) }
+        status('Conferindo as mídias do AnkiWeb… '+serverMap.size.toLocaleString('pt-BR')+' arquivos lá');
+        if(mx<=from||++guard>10000)break;
+        from=mx;
+        if(from>=serverUsn)break;
+      }
+      report.mediaOnServer=serverMap.size;
+    }
     /* baixar mudanças do servidor */
-    let lastUsn=state.mediaUsn|0; if(lastUsn>serverUsn)lastUsn=0;
+    let lastUsn=forceAudit?serverUsn:(state.mediaUsn|0); if(lastUsn>serverUsn)lastUsn=0;
     if(lastUsn<serverUsn){
       for(;;){
         checkCancel(report);
@@ -10842,7 +10875,7 @@ function createClient(env){
     /* arquivos que as notas pedem e não estão aqui nem vieram: pedir direto */
     {
       const missing=[];
-      for(const name of wanted)if(!localNames.has(name)&&!reg[name])missing.push(name);
+      for(const name of wanted)if(!localNames.has(name)&&(forceAudit?(serverMap&&serverMap.has(name)):!reg[name]))missing.push(name);
       let queue=missing.slice(); const total=queue.length; let gotN=0;
       while(queue.length){
         checkCancel(report);
@@ -10875,7 +10908,11 @@ function createClient(env){
       if(scanned%500===0)status('Conferindo as mídias daqui… '+scanned.toLocaleString('pt-BR')+' de '+candidates.size.toLocaleString('pt-BR'));
       const info=await localInfo(name);
       if(!info){
-        if(reg[name]&&!wanted.has(name))upQueue.push({name,del:true});
+        if(wanted.has(name)&&!(serverMap&&serverMap.has(name))){
+          report.mediaMissingLocal++;
+          if(report.mediaMissingNames.length<5)report.mediaMissingNames.push(name);
+        }
+        if(reg[name]&&!wanted.has(name)&&!forceAudit)upQueue.push({name,del:true});
         continue;
       }
       if(!wanted.has(name)&&!reg[name])continue; /* órfão desconhecido: não sobe */
@@ -10888,16 +10925,16 @@ function createClient(env){
         :name!==name.normalize('NFC')?'nome fora do padrão NFC'
         :/[\\/]/.test(name)?'nome com separador de pasta':null;
       if(skipReason){
-        if(!(reg[name]&&reg[name].sha1)){
-          report.mediaSkipped=(report.mediaSkipped||0)+1;
-          report.mediaSkippedNames=report.mediaSkippedNames||[];
-          if(report.mediaSkippedNames.length<5)report.mediaSkippedNames.push(name+' ('+skipReason+')');
-        }
+        report.mediaSkipped=(report.mediaSkipped||0)+1;
+        report.mediaSkippedNames=report.mediaSkippedNames||[];
+        if(report.mediaSkippedNames.length<5)report.mediaSkippedNames.push(name+' ('+skipReason+')');
         continue;
       }
       const sha=await localSha(name);
-      if(!sha)continue;
-      if(reg[name]&&reg[name].sha1===sha)continue;
+      if(!sha){ report.mediaMissingLocal++; if(report.mediaMissingNames.length<5)report.mediaMissingNames.push(name+' (não li o arquivo)'); continue }
+      if(forceAudit){
+        if(serverMap&&serverMap.get(name)===sha){ report.mediaAlready++; reg[name]={sha1:sha,size:info.size}; continue }
+      }else if(reg[name]&&reg[name].sha1===sha){ report.mediaAlready++; continue }
       upQueue.push({name,sha,size:info.size});
     }
     /* Lotes no limite oficial: até 25 arquivos e ~2,5 MiB somados
@@ -10969,14 +11006,14 @@ function createClient(env){
     /* conferência final de contagem */
     try{
       const sanity=await mediaCall('mediaSanity',{local:Object.keys(reg).length});
-      if(sanity!=='OK')report.mediaSanity=String(sanity);
+      if(sanity!=='OK'){ report.mediaSanity=String(sanity); state.mediaAuditNeeded=true }
     }catch(e){ report.mediaSanity='não conferiu ('+String(e&&e.message||e).slice(0,60)+')' }
     state.mediaUsn=Math.max(state.mediaUsn|0,serverUsn,state.mediaUsn|0);
-    state.mediaPending=false; state.mediaLastSyncMs=nowMs();
+    state.mediaPending=false; state.mediaLastSyncMs=nowMs(); if(forceAudit&&!report.mediaSanity)state.mediaAuditNeeded=false;
     await saveState();
   }
 
-  async function sync(creds){
+  async function sync(creds,opts){
     creds=creds||{};
     report={mode:'',upNotes:0,upCards:0,upRev:0,downNotes:0,downCards:0,downRev:0,
       upMedia:0,downMedia:0,delMedia:0,upMediaBytes:0,downMediaBytes:0,mediaConflicts:0,mediaSkipped:0,mediaSkippedNames:[],
@@ -11110,7 +11147,7 @@ function createClient(env){
     }
     if(!work)work=await env.loadCol();
     if(work){
-      try{ await mediaSync(work) }
+      try{ await mediaSync(work,opts||{}) }
       catch(e){
         /* a coleção já ficou sincronizada e gravada; só a mídia fica pendente */
         state.mediaPending=true;
@@ -11275,18 +11312,26 @@ function awReportText(r){
     (r.mergeSkipped?' e '+r.mergeSkipped.toLocaleString('pt-BR')+' já estavam lá':'')+'.');
   if(r.upCards||r.upNotes)parts.push('Subiram '+r.upCards.toLocaleString('pt-BR')+' cartões e '+r.upNotes.toLocaleString('pt-BR')+' notas.');
   if(r.downCards||r.downNotes)parts.push('Baixaram '+r.downCards.toLocaleString('pt-BR')+' cartões e '+r.downNotes.toLocaleString('pt-BR')+' notas.');
+  if(r.mediaWanted!=null)parts.push('Mídias: subiram '+(r.upMedia||0).toLocaleString('pt-BR')+
+    ', já estavam no AnkiWeb '+(r.mediaAlready||0).toLocaleString('pt-BR')+
+    ', puladas '+(r.mediaSkipped||0).toLocaleString('pt-BR')+
+    ', faltando neste aparelho '+(r.mediaMissingLocal||0).toLocaleString('pt-BR')+
+    ' (as notas pedem '+r.mediaWanted.toLocaleString('pt-BR')+' arquivos'+
+    (r.mediaOnServer!=null?', o AnkiWeb tem '+r.mediaOnServer.toLocaleString('pt-BR'):'')+').');
   if(r.upMedia)parts.push('Mídias enviadas: '+r.upMedia.toLocaleString('pt-BR')+' ('+awFmtBytes(r.upMediaBytes)+').');
   if(r.downMedia)parts.push('Mídias baixadas: '+r.downMedia.toLocaleString('pt-BR')+' ('+awFmtBytes(r.downMediaBytes)+').');
   if(r.delMedia)parts.push('Mídias excluídas: '+r.delMedia.toLocaleString('pt-BR')+'.');
   if(r.mediaConflicts)parts.push(r.mediaConflicts+' mídia(s) mudaram dos dois lados; ficou a deste aparelho.');
   if(r.mediaSkipped)parts.push(r.mediaSkipped.toLocaleString('pt-BR')+' mídia(s) não subiram e foram puladas'+
     (r.mediaSkippedNames&&r.mediaSkippedNames.length?': '+r.mediaSkippedNames.join(', '):'')+'.');
+  if(r.mediaMissingLocal)parts.push(r.mediaMissingLocal.toLocaleString('pt-BR')+' mídia(s) que as notas pedem não estão neste aparelho'+
+    (r.mediaMissingNames&&r.mediaMissingNames.length?': '+r.mediaMissingNames.join(', '):'')+'.');
   if(r.mediaSanity)parts.push('Conferência de mídias: '+r.mediaSanity+'.');
   parts.push('Tráfego: '+awFmtBytes(r.bytesUp)+' enviados, '+awFmtBytes(r.bytesDown)+' recebidos, em '+
     Math.max(1,Math.round(r.ms/1000))+' s.');
   return parts.join(' ');
 }
-async function awSyncNow(){
+async function awSyncNow(forceAudit){
   if(AW.busy)return;
   const emailEl=$('#awEmail'), passEl=$('#awPass');
   const creds={email:emailEl?emailEl.value.trim():'',password:passEl?passEl.value:''};
@@ -11296,7 +11341,7 @@ async function awSyncNow(){
   if(btn)btn.disabled=true; if(cancel)cancel.hidden=false;
   awStatus('Sincronizando com o AnkiWeb…');
   try{
-    const r=await awClient().sync(creds);
+    const r=await awClient().sync(creds,{forceAudit:!!forceAudit});
     awStatus(awReportText(r));
     if(r.mode!=='cancelado')toast('AnkiWeb sincronizado');
   }catch(e){
@@ -11332,7 +11377,8 @@ async function awLogout(){
 }
 (function awWire(){
   const btn=$('#awSync'); if(!btn)return;
-  btn.onclick=awSyncNow;
+  btn.onclick=()=>awSyncNow(false);
+  const mf=$('#awMediaFix'); if(mf)mf.onclick=()=>awSyncNow(true);
   const cancel=$('#awCancel'); if(cancel)cancel.onclick=()=>{ AW.cancel=true; awStatus('Cancelando depois da etapa atual…') };
   const out=$('#awOut'); if(out)out.onclick=awLogout;
   const rb=$('#awRestore'); if(rb)rb.onclick=()=>awRestoreBackup().catch(e=>toast(String(e&&e.message||e).slice(0,90)));
