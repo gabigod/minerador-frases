@@ -439,7 +439,7 @@ public class FilesPlugin extends Plugin {
        O app guarda a permissao persistente da pasta e le/escreve arquivos pelo nome,
        sem login e sem duplicar: se ja existe arquivo com o nome, ele e truncado e reescrito. */
 
-    private static final ExecutorService SAF = Executors.newFixedThreadPool(12);
+    private static final ExecutorService SAF = Executors.newFixedThreadPool(24);
 
     /* cache da listagem da pasta: com ~10 mil midias, listar tudo a cada escrita
        era o maior gargalo. Escrita/leitura usam o cache; safList forca atualizar. */
@@ -818,6 +818,88 @@ public class FilesPlugin extends Plugin {
                 }
             }
         });
+    }
+
+
+    /** grava um arquivo inteiro na pasta (cria ou trunca), devolvendo bytes gravados */
+    private long safWriteOne(Uri tree, String name, byte[] bytes) throws Exception {
+        ContentResolver cr = getContext().getContentResolver();
+        JSObject doc = safChildrenCached(tree, false).get(name);
+        Uri docUri;
+        if (doc != null) {
+            docUri = safDocUri(tree, doc.getString("docId"));
+        } else {
+            String treeDoc = DocumentsContract.getTreeDocumentId(tree);
+            docUri = DocumentsContract.createDocument(cr, safDocUri(tree, treeDoc), safMime(name), name);
+            if (docUri == null) throw new Exception("o Drive nao deixou criar " + name + " nessa pasta");
+            try {
+                JSObject no = new JSObject();
+                no.put("name", name);
+                no.put("docId", DocumentsContract.getDocumentId(docUri));
+                no.put("size", (long) bytes.length);
+                no.put("modified", System.currentTimeMillis());
+                safChildrenCached(tree, false).put(name, no);
+            } catch (Exception e) { /* cache e so otimizacao */ }
+        }
+        OutputStream out;
+        try { out = cr.openOutputStream(docUri, "wt"); }
+        catch (Exception e) { out = cr.openOutputStream(docUri, "w"); }
+        if (out == null) throw new Exception("nao consegui abrir " + name + " para escrever na pasta");
+        try (OutputStream o = out) { o.write(bytes); o.flush(); }
+        return bytes.length;
+    }
+
+    /**
+     * Grava varios arquivos de uma vez: uma chamada da ponte JS->nativo para o
+     * lote inteiro, escritos em paralelo nas threads nativas. Antes era uma
+     * chamada de ponte por arquivo (~60/min mesmo com 12 em voo: o custo por
+     * arquivo no caminho do app dominava). Resultado por arquivo: erro num
+     * nao derruba os outros.
+     */
+    @PluginMethod
+    public void safWriteMany(final PluginCall call) {
+        final String s = call.getString("uri");
+        final JSArray files = call.getArray("files");
+        if (s == null || files == null) { call.reject("pedido invalido"); return; }
+        /* coordenador fora do pool SAF: ele espera as tarefas do pool */
+        new Thread(() -> {
+            try {
+                Uri tree = Uri.parse(s);
+                int n = files.length();
+                JSObject[] results = new JSObject[n];
+                java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(n);
+                for (int i = 0; i < n; i++) {
+                    final int idx = i;
+                    SAF.execute(() -> {
+                        JSObject r = new JSObject();
+                        long t0 = System.currentTimeMillis();
+                        try {
+                            org.json.JSONObject f = files.getJSONObject(idx);
+                            String name = f.getString("name");
+                            if (name.contains("/") || name.contains("\\")) throw new Exception("nome de arquivo invalido");
+                            byte[] bytes = Base64.decode(f.getString("data"), Base64.DEFAULT);
+                            long w = safWriteOne(tree, name, bytes);
+                            r.put("name", name); r.put("ok", true); r.put("written", w);
+                        } catch (Exception e) {
+                            r.put("ok", false);
+                            r.put("error", String.valueOf(e.getMessage()));
+                            try { r.put("name", files.getJSONObject(idx).optString("name", "")); } catch (Exception e2) {}
+                        }
+                        r.put("ms", System.currentTimeMillis() - t0);
+                        results[idx] = r;
+                        latch.countDown();
+                    });
+                }
+                latch.await();
+                JSArray out = new JSArray();
+                for (JSObject r : results) out.put(r);
+                JSObject res = new JSObject();
+                res.put("results", out);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        }).start();
     }
 
     /** apaga todos os documentos com esse nome na pasta (inclui duplicados) */

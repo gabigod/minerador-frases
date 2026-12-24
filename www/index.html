@@ -4340,7 +4340,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.24-1105'; let NATVER='';
+const APPVER='2026.12.24-1120'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -9209,8 +9209,12 @@ async function driveMediaSync(listing,report,manual,relisted){
     const pres=present.get(file)||present.get(driveNameKey(file))
       ||present.get('minerador-media-'+name)||present.get(driveNameKey('minerador-media-'+name));
     if(e&&pres&&(e.size==null||pres.size<0||pres.size===e.size)){ already++; return; }
-    let local=null; try{ local=await anMediaGet(name) }catch(err){}
-    const size=local==null?null:(local instanceof Blob?local.size:local.length);
+    /* nao ler a midia inteira so para classificar: se o registro/indice ja
+       sabe o tamanho, usa ele; o conteudo so e lido na hora de enviar */
+    const knownSize=(localReg[name]&&localReg[name].size!=null)?localReg[name].size:((e&&e.size!=null)?e.size:null);
+    let size=knownSize;
+    if(size==null){ let local=null; try{ local=await anMediaGet(name) }catch(err){}
+      size=local==null?null:(local instanceof Blob?local.size:local.length); }
     const c=driveMediaClassify(name,size,manifest,present,localReg);
     if(c.act==='skip'){ already++; return; }
     if(c.act==='rebuild'){ manifest[name]=c.entry; changed=true; rebuilt++; already++; if(c.trusted)trustedReg++;
@@ -9288,23 +9292,74 @@ async function driveMediaSync(listing,report,manual,relisted){
       const prog=()=>{ const now=Date.now(); if(now-lastProg<500)return; lastProg=now;
         while(upTimes.length&&now-upTimes[0]>60000)upTimes.shift();
         const perMin=upTimes.length>=5?Math.round(upTimes.length*60000/Math.max(1000,now-upTimes[0])):0;
-        driveStatus('Enviando mídias para o Drive… '+(up+failedUp).toLocaleString('pt-BR')+' de '+queue.length.toLocaleString('pt-BR')+' · '+driveFmtBytes(doneBytes)+' de '+driveFmtBytes(totalBytes)+(perMin?' · '+perMin.toLocaleString('pt-BR')+' arquivos/min':'')+' · '+poolCur+' por vez · '+already.toLocaleString('pt-BR')+' já estavam lá'); };
-      const res=await drivePool(queue,12,async q=>{
-        const local=await anMediaGet(q.name); if(!local)throw new Error('mídia sumiu do aparelho: '+q.name);
-        const bytes=local instanceof Blob?new Uint8Array(await local.arrayBuffer()):local;
-        const file=DRIVE_FILES.media(q.name);
-        await driveWriteBytes(file,bytes);
-        const hash=driveHashBytes(bytes);
-        manifest[q.name]={file,size:bytes.length,hash,at:Date.now()}; changed=true; up++;
-        markLocal(q.name,bytes.length,hash); /* registro local imediato: fechar o app nao reenvia */
-        present.set(file,{name:file,size:bytes.length});
-        doneBytes+=bytes.length; sinceFlush++; bytesSinceFlush+=bytes.length;
-        upTimes.push(Date.now());
+        driveStatus('Enviando mídias para o Drive… '+(up+failedUp).toLocaleString('pt-BR')+' de '+queue.length.toLocaleString('pt-BR')+' · '+driveFmtBytes(doneBytes)+' de '+driveFmtBytes(totalBytes)+(perMin?' · '+perMin.toLocaleString('pt-BR')+' arquivos/min':'')+' · '+poolCur+' por vez'+(avgMs?' · ≈'+(avgMs/1000).toFixed(1).replace('.',',')+'s por arquivo':'')+' · '+already.toLocaleString('pt-BR')+' já estavam lá'); };
+      /* envio em lotes pela ponte: uma chamada safWriteMany por lote de ate
+         24 arquivos (ou ~12 MB), escritos em paralelo no nativo. Antes era
+         uma chamada de ponte + base64 por arquivo e o ritmo ficava em
+         ~60/min mesmo com 12 em voo. O proximo lote e preparado (leitura do
+         IndexedDB + base64) enquanto o atual sobe. */
+      const BATCH_N=24,BATCH_BYTES=12*1024*1024;
+      let batchIdx=0,avgMs=0;
+      const prepBatch=async()=>{
+        const items=[]; let bytesSum=0;
+        while(batchIdx<queue.length&&items.length<BATCH_N&&bytesSum<BATCH_BYTES){
+          const q=queue[batchIdx++];
+          const local=await anMediaGet(q.name);
+          if(!local){ failedUp++; report.push('mídia sumiu do aparelho: '+q.name); continue; }
+          const bytes=local instanceof Blob?new Uint8Array(await local.arrayBuffer()):local;
+          items.push({q,bytes,file:DRIVE_FILES.media(q.name)});
+          bytesSum+=bytes.length;
+        }
+        return items;
+      };
+      const canBatch=(()=>{ try{ const P=FILESP(); return P&&typeof P.safWriteMany==='function' }catch(e){ return false } })();
+      let prepPromise=prepBatch();
+      while(true){
+        const items=await prepPromise;
+        if(!items.length)break;
+        prepPromise=batchIdx<queue.length?prepBatch():Promise.resolve([]);
+        const t0=Date.now();
+        let results=null;
+        if(canBatch){
+          try{
+            const r=await safCall('safWriteMany',{uri:driveUri(),
+              files:items.map(it=>({name:it.file,data:bytesB64(it.bytes)}))});
+            results=r&&r.results;
+          }catch(e){ results=null; }
+        }
+        if(!results){ /* nativo antigo ou lote recusado: um a um, 24 em voo */
+          results=[];
+          await drivePool(items,24,async it=>{
+            try{ await driveWriteBytes(it.file,it.bytes); results.push({name:it.file,ok:true,written:it.bytes.length}); }
+            catch(e){ results.push({name:it.file,ok:false,error:String(e&&e.message||e)}); }
+          });
+        }
+        const byName=new Map(results.map(r=>[r.name,r]));
+        let msSum=0,msN=0;
+        for(const it of items){
+          const r=byName.get(it.file);
+          if(r&&r.ms!=null){ msSum+=r.ms; msN++; }
+          if(r&&r.ok){
+            DRV.sent+=it.bytes.length;
+            const hash=driveHashBytes(it.bytes);
+            manifest[it.q.name]={file:it.file,size:it.bytes.length,hash,at:Date.now()}; changed=true; up++;
+            markLocal(it.q.name,it.bytes.length,hash);
+            present.set(it.file,{name:it.file,size:it.bytes.length});
+            doneBytes+=it.bytes.length; sinceFlush++; bytesSinceFlush+=it.bytes.length;
+            upTimes.push(Date.now());
+          }else{
+            failedUp++;
+            const m=String((r&&r.error)||'sem resposta do lote');
+            if(/429|rate.?limit|too many|userRateLimit|quota.*exceed/i.test(m))
+              report.push('Drive pediu para ir mais devagar (limite de taxa): '+m.slice(0,80));
+          }
+        }
+        if(msN)avgMs=Math.round(msSum/msN);
+        poolCur=Math.min(BATCH_N,items.length);
         if(sinceFlush>=500||bytesSinceFlush>=64*1024*1024)flushManifest();
         prog();
-      },(cur,m)=>{ report.push('Drive pediu para ir mais devagar (limite de taxa): agora '+cur+' por vez ('+String(m).slice(0,80)+')');
-        driveStatus('Drive pediu para ir mais devagar: agora '+cur+' arquivos por vez. Motivo: '+String(m).slice(0,100));
-      },st=>{ poolCur=st.cur; });
+      }
+      const res={failed:0};
       failedUp=res.failed;
       changed=true; await flushManifest(true); await DRV.flushLocal();
       if(failedUp)report.push(failedUp+' mídia(s) não subiram agora e ficam para a próxima sincronização');
