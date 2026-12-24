@@ -4340,7 +4340,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.21-1923'; let NATVER='';
+const APPVER='2026.12.23-2301'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -5050,14 +5050,34 @@ async function asrWav(seg){
 /* ---------- legenda em inglês embutida como referência (com travas) ---------- */
 let vidTracksFile='';
 const ENREFCACHE=new Map();
-function cleanEn(t){
-  return String(t||'')
-    .replace(/\[[^\]]*\]|\([^)]*\)/g,' ')          /* descrições SDH: [door slams], (sighs) */
-    .replace(/[♪♫♬🎵🎶]+/g,' ')
-    .replace(/^\s*[-–—]\s*/,'')
-    .replace(/^\s*[A-Z][A-Z0-9 .''-]{1,30}:\s*/,'')   /* rótulo de falante SDH: MIN-SOO: */
-    .replace(/\s+/g,' ').trim();
+/* classifica uma fala da legenda em inglês: fala normal x texto escrito na tela
+   (placa, mensagem, carta, título, lugar/data). Descrição de som/música/ação some.
+   Aspas só contam como tela quando a fala INTEIRA é a citação (citação dentro de
+   fala normal é fala). Na dúvida, fala normal. Devolve [{t,scr}] (scr=1: tela). */
+function classifyEn(raw){
+  let t=String(raw||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
+  const music=/[♪♫♬🎵🎶]/.test(t);
+  t=t.replace(/^[\s\-–—]+/,'').replace(/^[A-Z][A-Z0-9 .'-]{1,30}:\s*/,''); /* rótulo de falante SDH */
+  if(!t)return [];
+  const out=[]; let scrOnly=false; const scrKw=/^(sign|text( message)?|message|letter|note|title|caption|writing|written( text)?|screen( text)?|phone|e-?mail|newspaper|headline|poster|banner|label|card|document|name ?plate)\b\s*[:\-–—]?\s*/i;
+  const br=/\[([^\]]*)\]|\(([^)]*)\)/g; let m;
+  while((m=br.exec(t))){ const inner=(m[1]!=null?m[1]:m[2]||'').trim();
+    if(scrKw.test(inner)){ const c=inner.replace(scrKw,'').replace(/^["“”«']+|["“”»']+$/g,'').trim();
+      if(c&&/[A-Za-z0-9]/.test(c))out.push({t:c,scr:1}); else scrOnly=true }
+    /* resto entre colchetes/parênteses = som, música ou ação: fora, nunca vira fala */ }
+  let rest=t.replace(br,' ').replace(/[♪♫♬🎵🎶]+/g,' ').replace(/\s+/g,' ').trim().replace(/^[\s\-–—]+/,'');
+  if(rest){
+    const q=!music&&(rest.match(/^["“«](.+)["”»][.!?…]?$/)||rest.match(/^'(.+)'[.!?…]?$/));
+    const caps=/^[A-Z0-9 ,.'\-–—:;\/()]+$/.test(rest)&&/[A-Z]{2}/.test(rest)&&
+      (/\b(1[5-9]|20)\d\d\b/.test(rest)||/\b(LATER|EARLIER|AGO|PROVINCE|CITY|STATION|HOSPITAL|SCHOOL|UNIVERSITY|AIRPORT|VILLAGE|TOWN|DISTRICT|BUILDING|OFFICE|RESTAURANT|HOTEL)\b/.test(rest)||/,/.test(rest));
+    if(scrOnly&&!out.length)out.push({t:rest.replace(/^["“”«']+|["“”»']+$/g,'').trim(),scr:1});
+    else if(q&&q[1].trim())out.push({t:q[1].trim(),scr:1});
+    else if(caps||/^(episode|chapter|part)\s+\d+/i.test(rest))out.push({t:rest,scr:1});
+    else out.unshift({t:rest,scr:0});
+  }
+  return out;
 }
+function cleanEn(t){ return classifyEn(t).map(x=>x.t).join(' ') }
 function enTrackPick(tracks){
   const cands=[];
   for(const t of tracks||[]){
@@ -5065,7 +5085,7 @@ function enTrackPick(tracks){
     const lk=t.lk||subTrackInfo(t).k;
     if(lk!=='en')continue;
     if(t.forced||/forced|forçad/i.test((t.name||'')+' '+(t.label||'')))continue; /* forçada nunca */
-    const cues=t.cues.map(c=>({s:c.s,e:c.e,t:cleanEn(c.t)})).filter(c=>c.t&&/[A-Za-z]/.test(c.t));
+    const cues=t.cues.flatMap(c=>classifyEn(c.t).map(x=>({s:c.s,e:c.e,t:x.t,scr:x.scr||undefined}))).filter(c=>c.t&&/[A-Za-z0-9]/.test(c.t));
     if(cues.length<30)continue;                                                /* faixa pobre: sem referência */
     const span=cues[cues.length-1].e-cues[0].s;
     const cover=cues.reduce((a,c)=>a+Math.max(0,c.e-c.s),0)/Math.max(1,span);
@@ -5100,7 +5120,10 @@ function enWindow(ref,seg,margin){
   if(!ref||!ref.cues)return [];
   const m=margin==null?2:margin, lo=seg.t0-ASR_OV-m, hi=seg.t0+ASR_SEG+ASR_OV+m;
   return ref.cues.filter(c=>c.e>lo&&c.s<hi)
-    .map(c=>({s:Math.max(0,+(c.s-seg.a).toFixed(1)),e:Math.max(0,+(c.e-seg.a).toFixed(1)),t:c.t}));
+    /* formato antigo salvo (sem marcação): reclassifica o texto para achar tela entre aspas */
+    .flatMap(c=>{ const base={s:Math.max(0,+(c.s-seg.a).toFixed(1)),e:Math.max(0,+(c.e-seg.a).toFixed(1))};
+      if(c.scr!=null)return [Object.assign(base,{t:c.t,scr:c.scr?1:0})];
+      const cl=classifyEn(c.t); return cl.length?cl.map(x=>Object.assign({},base,{t:x.t,scr:x.scr})):[] });
 }
 function asrPrompt(ctx){
   let prompt=ASRP;
@@ -5108,10 +5131,12 @@ function asrPrompt(ctx){
   if(ctx&&ctx.prev&&ctx.prev.length)prompt+='\n- The lines right before this clip were (context only, do not repeat them): '+ctx.prev.join(' / ');
   if(ctx&&ctx.en&&ctx.en.length){
     prompt+='\n- Reference only: the English subtitle track of this video has these lines overlapping this clip (times are seconds from the start of THIS clip):\n'
-      +ctx.en.map(c=>'  ['+c.s.toFixed(1)+'-'+c.e.toFixed(1)+'] '+c.t).join('\n')
-      +'\n- The AUDIO is the truth. The English is only a reference to disambiguate similar-sounding words, names and quiet speech.'
-      +'\n- Do NOT translate the English back into Korean. Do NOT invent Korean speech where there is only music or silence, even if English lines exist there.'
-      +'\n- Transcribe Korean speech even if it has no English counterpart. Timings must come from the audio, not from the English subtitles.'
+      +ctx.en.map(c=>'  ['+(c.scr?'SCREEN TEXT ':'')+c.s.toFixed(1)+'-'+c.e.toFixed(1)+'] '+c.t).join('\n')
+      +'\n- The AUDIO is the truth for spoken lines. The English is only a reference to disambiguate similar-sounding words, names and quiet speech.'
+      +'\n- Do NOT translate the English spoken lines back into Korean. Do NOT invent Korean speech where there is only music or silence, even if English lines exist there.'
+      +'\n- Transcribe Korean speech even if it has no English counterpart. Spoken timings must come from the audio.'
+      +'\n- Lines marked SCREEN TEXT are Korean writing shown on screen (sign, message, letter, title, place/date), translated in the English track. Include each one as its own subtitle at the time shown, with the content in natural Korean (reconstructed from the English, since you cannot see the screen), WITHOUT quotation marks around it, and add "w":1 to that JSON object. Do NOT invent screen text that is not marked above, and never turn sound descriptions into subtitles.'
+      +'\n- If screen text and spoken speech happen at the same time, keep both as separate subtitles, without duplicating the same content.'
       +'\n- The English may summarize, omit or add things; when it conflicts with what you hear, trust what you hear.';
   }
   return prompt;
@@ -5134,6 +5159,22 @@ function pairEn(ko,en){
     if(parts.length){ c.en=parts.join(' '); paired++ } else delete c.en;
   }
   return {paired,shift};
+}
+/* âncora suave de tempo: início/fim ouvido perto (<=0,7s) do inglês correspondente
+   ajusta para ele; longe, o áudio manda. Texto de tela (w) usa o tempo do inglês. */
+function anchorTimes(out,en,segA){
+  if(!out||!out.length||!en||!en.length)return out;
+  for(const c of out){
+    const pool=en.filter(x=>!!x.scr===!!c.w);
+    let best=null,bd=1e9;
+    for(const x of pool){ const d=Math.abs(segA+x.s-c.s); if(d<bd){bd=d;best=x} }
+    if(!best)continue;
+    if(c.w){ if(bd<=2){ c.s=segA+best.s; c.e=Math.max(c.s+0.4,segA+best.e) } continue }
+    if(bd<=0.7)c.s=segA+best.s;
+    const de=Math.abs(segA+best.e-c.e);
+    if(de<=0.7&&segA+best.e>c.s+0.3)c.e=segA+best.e;
+  }
+  return out;
 }
 async function asrSeg(seg,ctx){
   const prompt=asrPrompt(ctx);
@@ -5167,27 +5208,34 @@ async function asrSeg(seg,ctx){
           const bytes=new Uint8Array(await ttsWav(part,R).arrayBuffer()), aud={inlineData:{mimeType:'audio/wav',data:u8b64(bytes)}};
           let h=null; try{ h=await ask0('ouvir',0.3,aud) }catch(e){}
           for(const x of h||[])arr.push({s:asrT(x.s)+Math.max(0,sh),e:asrT(x.e)+Math.max(0,sh),t:x.t}) } }catch(e){} } }
-  /* divergiu muito da referência em inglês: tenta uma vez com modelo melhor, sem refazer tudo */
+  /* trecho duvidoso vs referência em inglês: segunda passada só nele, com modelo
+     melhor (teto de 12 por legenda, como antes), sem refazer tudo */
   if(ctx&&ctx.en&&Array.isArray(arr)){
-    const enN=ctx.en.length, koN=arr.length;
-    if(((enN>=5&&koN<=1)||(enN<=1&&koN>=8))&&(TR.best||0)<12){
+    const enN=ctx.en.filter(c=>!c.scr).length;
+    const ko=arr.filter(x=>!x.w), koN=ko.length;
+    const broken=ko.filter(x=>((String(x.t||'').match(/[가-힣]/g)||[]).length<3)).length;
+    const doubtful=(enN>=4&&koN<=enN*0.4)||(enN<=1&&koN>=8)||(enN>=2&&koN===0)||(enN>=4&&koN>=4&&broken>koN/2);
+    if(doubtful&&(TR.best||0)<12){
       TR.best=(TR.best||0)+1;
+      const score=a=>{ const k=a.filter(x=>!x.w), b=k.filter(x=>((String(x.t||'').match(/[가-힣]/g)||[]).length<3)).length;
+        return Math.abs(k.length-enN)+b*2 };
       try{ const arr2=await ask('ouvir2',0.3);
-        if(Array.isArray(arr2)&&arr2.length&&(enN>=5?arr2.length>koN:arr2.length<koN))arr=arr2;
+        if(Array.isArray(arr2)&&arr2.length&&score(arr2)<score(arr))arr=arr2;
       }catch(e){}
     }
   }
   const hi=seg.t0+ASR_SEG+ASR_OV, out=[];
-  for(const x of Array.isArray(arr)?arr:[]){ const t=unBracket(String(x&&x.t||'')).trim(); if(!/[가-힣]/.test(t))continue;
+  for(const x of Array.isArray(arr)?arr:[]){ const t=unBracket(String(x&&x.t||'')).trim().replace(/^["“”«']+|["“”»']+$/g,'').trim(); if(!/[가-힣]/.test(t))continue;
     let s=seg.a+asrT(x.s), e=seg.a+asrT(x.e); if(!(s>=seg.a))s=seg.a; if(s>hi-0.3)s=hi-0.3; if(!(e>s))e=s+Math.min(4,0.25*t.length+1); if(e>hi+3)e=hi+3;
-    if(s<seg.t0-0.3)continue; out.push({s,e,t}) }
+    if(s<seg.t0-0.3)continue; const c={s,e,t}; if(x.w)c.w=1; out.push(c) }
+  if(ctx&&ctx.en)anchorTimes(out,ctx.en,seg.a);
   return out;
 }
 function asrFix(list){ list.sort((a,b)=>a.s-b.s); const out=[];
   for(const c of list){ const ch=(c.t.match(/[가-힣]/g)||[]).join(''); let dup=false;
     for(let k=out.length-1;k>=0&&c.s-out[k].s<8;k--){ const ph=(out[k].t.match(/[가-힣]/g)||[]).join(''); if(hgSim(out[k].t,c.t)>0.6||(ch.length>3&&ph.includes(ch))||(ph.length>3&&ch.includes(ph))){ dup=true; if(ch.length>ph.length){ out[k].t=c.t; out[k].e=Math.max(out[k].e,c.e) } break } }
     if(!dup)out.push(c) }
-  out.forEach((c,i)=>{ const n=out[i+1]; if(n&&c.e>n.s-0.05)c.e=Math.max(c.s+0.4,n.s-0.05); if(c.e-c.s>8)c.e=c.s+8 }); return out }
+  out.forEach((c,i)=>{ const n=out[i+1]; if(n&&!c.w&&!n.w&&c.e>n.s-0.05)c.e=Math.max(c.s+0.4,n.s-0.05); if(c.e-c.s>8)c.e=c.s+8 }); return out }
 function asrNames(){ const own=String(prefs.asrNames||'').split(/[,、\s]+/).filter(x=>/[가-힣]/.test(x)); const auto=[...NAMES].filter(x=>/^[가-힣]{2,4}$/.test(x)); return [...new Set(own.concat(auto))].slice(0,40).join(', ') }
 async function asrStart(af){
   if(TR.run){ toast('Já estou criando uma legenda'); return }
@@ -9400,7 +9448,7 @@ async function init(){
   if(V2.hold)v2Gate();
   window.__q={qWait,qState,qLim,qPick,roleCands,resolveModel,aiKeys,hgSim,ttsSplit}; window.__v2={V2,v2HasData,v2Wipe,v2Gate,V2KEEP}; window.__ak={AKN,RV,anCounts,anExport,anMergeFile,anCreateEmpty,anWipeCollection,anLapseNotes,anUndo,anImportFile,anAnswer,anNext,anWords,anAddNote,anMinModel,deliver:(...a)=>deliver(...a),anxCompute,anxState,anxKeys,anxPeriod,anxStreaks,akStatsExtra};
   window.__st={STAT,STO,stAll,stLkAll,stCtx,stDemoCtx,stCalc,stRender,stStreaks,SX,stDay,stAdd,stLook,lnEnter,lnLeave,LN,CH};
-  window.__app={ttsTidy,renderCards,get cards(){return cards},deconj,deconjAll,nominal,nominalAll,analyze,analyzeAll,known,knownHas,learnHas,LEARN:()=>LEARN,AK,GLM:()=>GLM,GLMS:()=>GLMS,isUnk,isKn,akSt,stateA,keyOf,cacheClear,holdWord,unknownList,driveHash,drivePickNewest,driveMediaDiff,drivePreviewText,DRIVE_FILES,parseGlossResp,validAiLemma,enTrackPick,cleanEn,enWindow,asrPrompt,pairEn,aiKeys,aiCfg,ROLES,AIDEF,aklParse,AKC:()=>AKC,undoLast:()=>{ const f=lastUndoFn; lastUndoFn=null; if(f)f(); return !!f },get cues(){return cues},addFromText,parseSub,decodeText,sanitizeHtml,pctOf,gloss,G:()=>G,setCues,openSheet,sel,toggleSel,makeCard,setOff,setRate,get off(){return off}};
+  window.__app={ttsTidy,renderCards,get cards(){return cards},deconj,deconjAll,nominal,nominalAll,analyze,analyzeAll,known,knownHas,learnHas,LEARN:()=>LEARN,AK,GLM:()=>GLM,GLMS:()=>GLMS,isUnk,isKn,akSt,stateA,keyOf,cacheClear,holdWord,unknownList,driveHash,drivePickNewest,driveMediaDiff,drivePreviewText,DRIVE_FILES,parseGlossResp,validAiLemma,enTrackPick,cleanEn,classifyEn,enWindow,asrPrompt,anchorTimes,pairEn,aiKeys,aiCfg,ROLES,AIDEF,aklParse,AKC:()=>AKC,undoLast:()=>{ const f=lastUndoFn; lastUndoFn=null; if(f)f(); return !!f },get cues(){return cues},addFromText,parseSub,decodeText,sanitizeHtml,pctOf,gloss,G:()=>G,setCues,openSheet,sel,toggleSel,makeCard,setOff,setRate,get off(){return off}};
 }
 init().catch(e=>{$('#load').innerHTML='<div><b>Erro ao carregar</b><br><small>'+String(e&&e.message||e)+'</small></div>'});
 })();
