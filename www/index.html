@@ -4356,7 +4356,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.24-1610'; let NATVER='';
+const APPVER='2026.12.24-1625'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -10160,9 +10160,12 @@ function createClient(env){
      veio no Location devolve 405 do nginx — foi o erro da build 250. */
   async function call(path,payload,opts){
     opts=opts||{};
-    let body;
-    if(opts.rawBytes)body=payload;
-    else body=zstdRaw(TE2.encode(JSON.stringify(payload==null?{}:payload)));
+    /* TODO corpo vai em zstd no protocolo v11 — inclusive o zip de mídia
+       (msync/uploadChanges) e a coleção do upload completo. Mandar o zip
+       cru faz o servidor tentar descomprimir zstd e derrubar a chamada
+       com HTTP 502 (foi o erro da build 253 na mídia e da 251 no upload). */
+    const body=opts.rawBytes?zstdRaw(payload)
+      :zstdRaw(TE2.encode(JSON.stringify(payload==null?{}:payload)));
     const headers={'anki-sync':JSON.stringify({v:11,k:(state&&state.hkey)||'',c:CLIENT,s:session}),
       'Content-Type':'application/octet-stream'};
     let url=endpoint().replace(/\/?$/,'/')+path;
@@ -10210,7 +10213,8 @@ function createClient(env){
         let host=''; try{ host=new URL(url).host }catch(e){}
         const txt=TD2.decode(bytes.subarray(0,300)).trim();
         const detail=(txt&&!txt.startsWith('<'))?': '+txt.replace(/\s+/g,' ').slice(0,160):'';
-        throw new Error('AnkiWeb respondeu HTTP '+r.status+' em '+path+(host?' ('+host+')':'')+detail);
+        const err=new Error('AnkiWeb respondeu HTTP '+r.status+' em '+path+(host?' ('+host+')':'')+detail);
+        err.status=r.status; err.path=path; throw err;
       }
       if(opts.rawResponse)return bytes;
       const txt=TD2.decode(bytes).trim();
@@ -10728,16 +10732,40 @@ function createClient(env){
         continue;
       }
       if(!wanted.has(name)&&!reg[name])continue; /* órfão desconhecido: não sobe */
+      /* Limites do servidor (rslib unzip_and_validate_files): arquivo
+         vazio, maior que 100 MiB, nome fora de NFC ou com separador
+         derruba o lote inteiro. Como o Anki, pula e relata em vez de
+         travar as outras ~10 mil mídias. */
+      const skipReason=info.size===0?'arquivo vazio'
+        :(info.size!=null&&info.size>100*1024*1024)?'maior que 100 MB, o limite do AnkiWeb'
+        :name!==name.normalize('NFC')?'nome fora do padrão NFC'
+        :/[\\/]/.test(name)?'nome com separador de pasta':null;
+      if(skipReason){
+        if(!(reg[name]&&reg[name].sha1)){
+          report.mediaSkipped=(report.mediaSkipped||0)+1;
+          report.mediaSkippedNames=report.mediaSkippedNames||[];
+          if(report.mediaSkippedNames.length<5)report.mediaSkippedNames.push(name+' ('+skipReason+')');
+        }
+        continue;
+      }
       const sha=await localSha(name);
       if(!sha)continue;
       if(reg[name]&&reg[name].sha1===sha)continue;
       upQueue.push({name,sha,size:info.size});
     }
-    let sent=0;
+    /* Lotes no limite oficial: até 25 arquivos e ~2,5 MiB somados
+       (MAX_MEDIA_FILES_IN_ZIP / MEDIA_SYNC_TARGET_ZIP_BYTES); arquivo
+       único maior que isso vai sozinho, até o teto de 100 MiB. Se o
+       servidor responder 502, o lote encolhe pela metade e tenta de
+       novo; arquivo sozinho recusado é pulado e relatado (não entra no
+       registro, então a próxima sincronização tenta de novo), sem
+       bloquear o resto — mas três recusas seguidas param, porque aí o
+       problema é o servidor, não o arquivo. */
+    let sent=0, batchCap=25, consec502=0;
     while(sent<upQueue.length){
       checkCancel(report);
       const batch=[]; let bytesSum=0;
-      while(sent+batch.length<upQueue.length&&batch.length<25){
+      while(sent+batch.length<upQueue.length&&batch.length<batchCap){
         const item=upQueue[sent+batch.length];
         const sz=item.del?0:(item.size||0);
         if(batch.length&&bytesSum+sz>2.5*1024*1024)break;
@@ -10748,14 +10776,35 @@ function createClient(env){
         const item=batch[i];
         if(item.del){ metaArr.push([item.name,null]); continue }
         const data=await M.get(item.name);
-        if(!data){ item.missing=true; metaArr.push([item.name,null]); continue }
-        entries.push({name:String(entries.length),data});
-        metaArr.push([item.name,String(entries.length-1)]);
+        if(!data||!data.length){ item.missing=true; metaArr.push([item.name,null]); continue }
+        /* índice no zip = posição no lote, igual ao zip_files_for_upload
+           oficial (exclusão no meio não renumera os seguintes) */
+        entries.push({name:String(i),data});
+        metaArr.push([item.name,String(i)]);
         item.bytes=data.length;
       }
       entries.push({name:'_meta',data:TE2.encode(JSON.stringify(metaArr))});
       const zip=zipStore(entries);
-      const res=await mediaCall('uploadChanges',zip,{rawBytes:true});
+      let res;
+      try{ res=await mediaCall('uploadChanges',zip,{rawBytes:true}) }
+      catch(e){
+        if(e&&[502,503,504].includes(e.status)){
+          if(batch.length>1){
+            batchCap=Math.max(1,Math.floor(batch.length/2));
+            status('O AnkiWeb recusou o lote de mídias; tentando com lotes de '+batchCap+'…');
+            continue;
+          }
+          consec502++;
+          report.mediaSkipped=(report.mediaSkipped||0)+1;
+          report.mediaSkippedNames=report.mediaSkippedNames||[];
+          if(report.mediaSkippedNames.length<5)report.mediaSkippedNames.push(batch[0].name+' (servidor recusou, HTTP '+e.status+')');
+          if(consec502>=3)throw e;
+          sent++; await saveState();
+          continue;
+        }
+        throw e;
+      }
+      consec502=0;
       const processed=Array.isArray(res)?res[0]|0:batch.length;
       const newUsn=Array.isArray(res)?res[1]|0:state.mediaUsn;
       if(processed<=0)throw new Error('o AnkiWeb não aceitou o lote de mídias; sincronize de novo para continuar');
@@ -10782,7 +10831,7 @@ function createClient(env){
   async function sync(creds){
     creds=creds||{};
     report={mode:'',upNotes:0,upCards:0,upRev:0,downNotes:0,downCards:0,downRev:0,
-      upMedia:0,downMedia:0,delMedia:0,upMediaBytes:0,downMediaBytes:0,mediaConflicts:0,
+      upMedia:0,downMedia:0,delMedia:0,upMediaBytes:0,downMediaBytes:0,mediaConflicts:0,mediaSkipped:0,mediaSkippedNames:[],
       bytesUp:0,bytesDown:0,t0:nowMs()};
     session=Math.floor(Math.random()*0xFFFFFFFF).toString(16).padStart(8,'0');
     state=(await env.getState())||{};
@@ -11040,6 +11089,8 @@ function awReportText(r){
   if(r.downMedia)parts.push('Mídias baixadas: '+r.downMedia.toLocaleString('pt-BR')+' ('+awFmtBytes(r.downMediaBytes)+').');
   if(r.delMedia)parts.push('Mídias excluídas: '+r.delMedia.toLocaleString('pt-BR')+'.');
   if(r.mediaConflicts)parts.push(r.mediaConflicts+' mídia(s) mudaram dos dois lados; ficou a deste aparelho.');
+  if(r.mediaSkipped)parts.push(r.mediaSkipped.toLocaleString('pt-BR')+' mídia(s) não subiram e foram puladas'+
+    (r.mediaSkippedNames&&r.mediaSkippedNames.length?': '+r.mediaSkippedNames.join(', '):'')+'.');
   if(r.mediaSanity)parts.push('Conferência de mídias: '+r.mediaSanity+'.');
   parts.push('Tráfego: '+awFmtBytes(r.bytesUp)+' enviados, '+awFmtBytes(r.bytesDown)+' recebidos, em '+
     Math.max(1,Math.round(r.ms/1000))+' s.');
