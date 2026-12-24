@@ -735,12 +735,22 @@ public class FilesPlugin extends Plugin {
             try {
                 if (s == null || name == null || data == null) throw new Exception("pedido invalido");
                 if (name.contains("/") || name.contains("\\")) throw new Exception("nome de arquivo invalido");
-                tmp = safTemp(name);
                 byte[] bytes = Base64.decode(data, Base64.DEFAULT);
-                try (FileOutputStream fos = new FileOutputStream(tmp, append)) {
-                    fos.write(bytes);
+                /* arquivo de um pedaco so (a maioria das midias): grava direto
+                   no destino, sem temporario. Antes cada arquivo era escrito
+                   num temporario local e depois copiado: o dobro de IO por
+                   arquivo, em milhares de arquivos. */
+                boolean direct = !append && fin;
+                long total;
+                if (direct) {
+                    total = bytes.length;
+                } else {
+                    tmp = safTemp(name);
+                    try (FileOutputStream fos = new FileOutputStream(tmp, append)) {
+                        fos.write(bytes);
+                    }
+                    total = tmp.length();
                 }
-                long total = tmp.length();
                 if (!fin) {
                     JSObject r = new JSObject();
                     r.put("name", name);
@@ -779,11 +789,18 @@ public class FilesPlugin extends Plugin {
                     out = cr.openOutputStream(docUri, "w");
                 }
                 if (out == null) throw new Exception("nao consegui abrir " + name + " para escrever na pasta");
-                try (InputStream in = new FileInputStream(tmp); OutputStream o = out) {
-                    byte[] buf = new byte[65536];
-                    int n;
-                    while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
-                    o.flush();
+                if (direct) {
+                    try (OutputStream o = out) {
+                        o.write(bytes);
+                        o.flush();
+                    }
+                } else {
+                    try (InputStream in = new FileInputStream(tmp); OutputStream o = out) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+                        o.flush();
+                    }
                 }
                 JSObject r = new JSObject();
                 r.put("name", name);

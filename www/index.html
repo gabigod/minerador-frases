@@ -4340,7 +4340,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.24-1045'; let NATVER='';
+const APPVER='2026.12.24-1105'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -8972,23 +8972,31 @@ function drivePreviewText(info){
 function driveHashBytes(u){ let h1=0x811c9dc5,h2=0x01000193; for(let i=0;i<u.length;i++){ const c=u[i];
   h1=Math.imul(h1^c,0x01000193)>>>0; h2=Math.imul(h2+(c<<1),0x85ebca6b)>>>0 } return 'b'+h1.toString(36)+'-'+h2.toString(36)+'-'+u.length }
 /* pool com recuo: se o provider reclamar, diminui a concorrencia em vez de falhar tudo */
-async function drivePool(items,limit,worker,onBackoff){
-  let idx=0,active=0,cur=Math.max(1,limit),done=0,failed=0,okRun=0; const errors=[];
+async function drivePool(items,limit,worker,onBackoff,onState){
+  let idx=0,active=0,cur=Math.max(1,limit),done=0,failed=0,okRun=0,maxActive=0; const errors=[];
+  const state=()=>{ if(onState)try{ onState({cur,active,done,failed,limit}) }catch(e){} };
   await new Promise(resolve=>{
     const pump=()=>{ while(active<cur&&idx<items.length){ const it=items[idx++]; active++;
+      if(active>maxActive)maxActive=active; state();
       Promise.resolve().then(()=>worker(it)).then(()=>{done++;okRun++;
-        if(cur<limit&&okRun>=cur*2){cur++;okRun=0} /* recupera a concorrencia */
-      }).catch(e=>{failed++;errors.push(e);okRun=0;
+        /* recuperacao rapida: poucos sucessos ja sobem a concorrencia de volta.
+           Antes eram 2*cur sucessos por +1 e qualquer erro zerava a contagem:
+           a concorrencia desabava e demorava minutos para voltar. */
+        if(cur<limit&&okRun>=Math.max(2,cur>>1)){cur++;okRun=0;state()}
+      }).catch(e=>{failed++;errors.push(e);
         const m=String(e&&e.message||e);
-        /* recuo so em erro do provider/rede, nunca definitivo: era isso que
-           derrubava o pool para 1 em 1 e nao voltava mais */
-        if(/drive|provider|concurr|rate|429|503|timeout|timed out|busy|unavailable|network|fetch/i.test(m)&&cur>2){
-          cur=Math.max(2,Math.floor(cur/2)); if(onBackoff)onBackoff(cur,m); }
-      }).finally(()=>{active--;pump()}); }
+        /* recuo SO em rate limit de verdade do provider. Erro comum (arquivo,
+           rede, timeout, "o Drive nao deixou criar") nao derruba o pool:
+           a regex antiga casava "drive|network|fetch|timeout" e qualquer
+           erro cortava a concorrencia pela metade. */
+        if(/429|rate.?limit|too many|userRateLimit|quota.*exceed|limite de (taxa|requis)/i.test(m)&&cur>2){
+          cur=Math.max(2,Math.floor(cur/2)); okRun=0; state();
+          if(onBackoff)onBackoff(cur,m); }
+      }).finally(()=>{active--;state();pump()}); }
       if(idx>=items.length&&active===0)resolve(); };
     pump(); if(!items.length)resolve();
   });
-  return {done,failed,errors,limit:cur};
+  return {done,failed,errors,limit:cur,maxActive};
 }
 /* presenca na pasta conta: arquivo la com o mesmo tamanho = ja enviado, mesmo
    sem entrada no indice (fechar o app antes do checkpoint nao reenvia) */
@@ -9174,12 +9182,17 @@ async function driveMediaSync(listing,report,manual,relisted){
     manifest={};
   }
   if(regPick.adopted)report.push('registro local antigo reconhecido como desta pasta ('+regPick.hits.toLocaleString('pt-BR')+' mídia(s) confirmada(s) na listagem)');
-  let localDirty=regPick.adopted,localTimer=null;
-  const saveLocal=()=>{ if(!localDirty)return Promise.resolve(); localDirty=false;
+  let localDirty=regPick.adopted,localTimer=null,localSavedAt=0;
+  /* gravar o registro e clonar o objeto inteiro (10 mil entradas) no IndexedDB:
+     no maximo a cada 10s durante a subida. Antes o timer era resetado a cada
+     upload (nunca gravava no ritmo rapido) e, quando o ritmo caia, passava a
+     gravar sem parar, pesando ainda mais. Fechar/ocultar grava na hora. */
+  const saveLocal=()=>{ if(!localDirty)return Promise.resolve(); localDirty=false; localSavedAt=Date.now();
     return tx('kv','readwrite',st=>st.put(regStore,'drive-media-local')).catch(()=>{localDirty=true}); };
   const markLocal=(name,size,hash)=>{ localReg[name]={size,hash,at:Date.now()}; localDirty=true;
-    clearTimeout(localTimer); localTimer=setTimeout(saveLocal,1500); };
-  DRV.flushLocal=()=>{ clearTimeout(localTimer); return saveLocal(); };
+    if(!localTimer)localTimer=setTimeout(()=>{ localTimer=null; saveLocal(); },
+      Math.max(1500,10000-(Date.now()-localSavedAt))); };
+  DRV.flushLocal=()=>{ clearTimeout(localTimer); localTimer=null; return saveLocal(); };
   const wanted=[...anMediaWanted([...col.notes.values()])];
   let up=0,down=0,big=0,deferred=0,changed=false,already=0,rebuilt=0,trustedReg=0;
   /* reconstrói o índice a partir do registro local sem apagar nada conhecido */
@@ -9253,16 +9266,29 @@ async function driveMediaSync(listing,report,manual,relisted){
       else lsSet(okKey,1);
     }
     if(!deferred){
-      let sinceFlush=0,bytesSinceFlush=0,doneBytes=0,flushChain=Promise.resolve();
-      const flushManifest=()=>{ if(!changed)return flushChain;
+      let sinceFlush=0,bytesSinceFlush=0,doneBytes=0,flushChain=Promise.resolve(),flushBusy=false,lastFlushAt=Date.now();
+      /* checkpoint do indice: ele tem 10 mil entradas e regrava inteiro.
+         A cada 100 midias ele competia com os uploads (thread nativa +
+         provider) e, se a gravacao demorasse, as proximas enfileiravam em
+         cadeia, cada uma regravando tudo. Agora: no maximo 1 gravacao por
+         vez (pedidos durante uma gravacao viram um so depois), espacado
+         (500 midias ou 64 MB, e pelo menos 45s entre gravacoes). Retomada
+         nao depende dele: o registro local cobre fechar o app. */
+      const flushManifest=(force)=>{ if(!changed)return flushChain;
+        if(flushBusy)return flushChain;
+        if(!force&&Date.now()-lastFlushAt<45000)return flushChain;
         manifest=driveManifestUnion(manifest,localReg);
         const snap=JSON.stringify(manifest); changed=false; sinceFlush=0; bytesSinceFlush=0;
-        flushChain=flushChain.then(()=>driveWriteText(DRIVE_FILES.mediaManifest,snap)).catch(()=>{changed=true});
+        flushBusy=true; lastFlushAt=Date.now();
+        flushChain=flushChain.then(()=>driveWriteText(DRIVE_FILES.mediaManifest,snap))
+          .catch(()=>{changed=true}).finally(()=>{ flushBusy=false; });
         return flushChain; };
-      DRV.flushManifest=()=>flushManifest();
-      let lastProg=0,failedUp=0;
+      DRV.flushManifest=()=>flushManifest(true);
+      let lastProg=0,failedUp=0,poolCur=12; const upStart=Date.now(),upTimes=[];
       const prog=()=>{ const now=Date.now(); if(now-lastProg<500)return; lastProg=now;
-        driveStatus('Enviando mídias para o Drive… '+(up+failedUp).toLocaleString('pt-BR')+' de '+queue.length.toLocaleString('pt-BR')+' · '+driveFmtBytes(doneBytes)+' de '+driveFmtBytes(totalBytes)+' · '+already.toLocaleString('pt-BR')+' já estavam lá'); };
+        while(upTimes.length&&now-upTimes[0]>60000)upTimes.shift();
+        const perMin=upTimes.length>=5?Math.round(upTimes.length*60000/Math.max(1000,now-upTimes[0])):0;
+        driveStatus('Enviando mídias para o Drive… '+(up+failedUp).toLocaleString('pt-BR')+' de '+queue.length.toLocaleString('pt-BR')+' · '+driveFmtBytes(doneBytes)+' de '+driveFmtBytes(totalBytes)+(perMin?' · '+perMin.toLocaleString('pt-BR')+' arquivos/min':'')+' · '+poolCur+' por vez · '+already.toLocaleString('pt-BR')+' já estavam lá'); };
       const res=await drivePool(queue,12,async q=>{
         const local=await anMediaGet(q.name); if(!local)throw new Error('mídia sumiu do aparelho: '+q.name);
         const bytes=local instanceof Blob?new Uint8Array(await local.arrayBuffer()):local;
@@ -9273,12 +9299,14 @@ async function driveMediaSync(listing,report,manual,relisted){
         markLocal(q.name,bytes.length,hash); /* registro local imediato: fechar o app nao reenvia */
         present.set(file,{name:file,size:bytes.length});
         doneBytes+=bytes.length; sinceFlush++; bytesSinceFlush+=bytes.length;
-        if(sinceFlush>=100||bytesSinceFlush>=32*1024*1024)flushManifest();
+        upTimes.push(Date.now());
+        if(sinceFlush>=500||bytesSinceFlush>=64*1024*1024)flushManifest();
         prog();
-      },(cur,m)=>{ report.push('Drive pediu para ir mais devagar: agora '+cur+' por vez ('+String(m).slice(0,80)+')');
-        driveStatus('Drive pediu para ir mais devagar: agora '+cur+' arquivos por vez. Motivo: '+String(m).slice(0,100)); });
+      },(cur,m)=>{ report.push('Drive pediu para ir mais devagar (limite de taxa): agora '+cur+' por vez ('+String(m).slice(0,80)+')');
+        driveStatus('Drive pediu para ir mais devagar: agora '+cur+' arquivos por vez. Motivo: '+String(m).slice(0,100));
+      },st=>{ poolCur=st.cur; });
       failedUp=res.failed;
-      await flushManifest(); await DRV.flushLocal();
+      changed=true; await flushManifest(true); await DRV.flushLocal();
       if(failedUp)report.push(failedUp+' mídia(s) não subiram agora e ficam para a próxima sincronização');
     }
   }
