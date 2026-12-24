@@ -13,6 +13,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.DocumentsContract;
@@ -469,20 +470,50 @@ public class FilesPlugin extends Plugin {
         return null;
     }
 
-    /** lista os filhos da pasta: nome -> documento mais recente (duplicados do Drive sao contados) */
+    private static volatile boolean SAF_LAST_LOADING = false;
+
+    /** lista os filhos da pasta: nome -> documento mais recente (duplicados do Drive sao contados).
+        Pagina de 2000 em 2000 (provider pode truncar listagem grande) e anota se o
+        provider avisou que ainda esta carregando (EXTRA_LOADING = listagem parcial). */
     private Map<String, JSObject> safChildren(Uri tree, int[] dupCount) throws Exception {
         Map<String, JSObject> out = new java.util.concurrent.ConcurrentHashMap<>();
         String treeDoc = DocumentsContract.getTreeDocumentId(tree);
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeDoc);
-        Cursor c = getContext().getContentResolver().query(children, new String[] {
+        String[] proj = new String[] {
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
             DocumentsContract.Document.COLUMN_SIZE,
-            DocumentsContract.Document.COLUMN_LAST_MODIFIED }, null, null, null);
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED };
+        SAF_LAST_LOADING = false;
+        final int PAGE = 2000;
+        for (int page = 0; page < 50; page++) {
+        Cursor c = null;
+        boolean paged = false;
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                Bundle b = new Bundle();
+                b.putInt(ContentResolver.QUERY_ARG_LIMIT, PAGE);
+                b.putInt(ContentResolver.QUERY_ARG_OFFSET, page * PAGE);
+                c = getContext().getContentResolver().query(children, proj, b, null);
+                paged = c != null;
+            } catch (Exception e) {
+                c = null; /* provider nao aceita paginacao: cai na consulta simples */
+            }
+        }
+        if (c == null) {
+            if (page > 0) break;
+            c = getContext().getContentResolver().query(children, proj, null, null, null);
+        }
         if (c == null) throw new Exception("nao consegui listar a pasta escolhida");
+        int rows = 0, added = 0;
         try {
+            try {
+                Bundle ex = c.getExtras();
+                if (ex != null && ex.getBoolean(DocumentsContract.EXTRA_LOADING, false)) SAF_LAST_LOADING = true;
+            } catch (Exception e) { /* sem extras */ }
             while (c.moveToNext()) {
+                rows++;
                 String id = c.getString(0);
                 String name = c.getString(1);
                 if (id == null || name == null) continue;
@@ -494,7 +525,7 @@ public class FilesPlugin extends Plugin {
                 o.put("modified", c.isNull(4) ? 0L : c.getLong(4));
                 JSObject old = out.get(name);
                 if (old == null) {
-                    out.put(name, o);
+                    out.put(name, o); added++;
                 } else {
                     if (dupCount != null) dupCount[0]++;
                     if (o.optLong("modified", 0) >= old.optLong("modified", 0)) out.put(name, o);
@@ -502,6 +533,8 @@ public class FilesPlugin extends Plugin {
             }
         } finally {
             c.close();
+        }
+        if (!paged || rows < PAGE || added == 0) break; /* ultima pagina ou provider ignorou o offset */
         }
         return out;
     }
@@ -595,6 +628,7 @@ public class FilesPlugin extends Plugin {
                 JSObject r = new JSObject();
                 r.put("files", out);
                 r.put("duplicates", dup[0]);
+                r.put("loading", SAF_LAST_LOADING);
                 call.resolve(r);
             } catch (Exception e) {
                 call.reject("nao consegui listar a pasta: " + e.getMessage());
