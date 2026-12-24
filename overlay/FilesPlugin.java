@@ -473,8 +473,10 @@ public class FilesPlugin extends Plugin {
     private static volatile boolean SAF_LAST_LOADING = false;
 
     /** lista os filhos da pasta: nome -> documento mais recente (duplicados do Drive sao contados).
-        Pagina de 2000 em 2000 (provider pode truncar listagem grande) e anota se o
-        provider avisou que ainda esta carregando (EXTRA_LOADING = listagem parcial). */
+        Pagina de 500 em 500: o provider do Drive tem teto de ~1000 por consulta e
+        com pagina de 2000 a primeira resposta (955) parecia a ultima. Pagina menor
+        que o teto + offset + ordenacao estavel; pagina repetida (offset ignorado)
+        para. Anota EXTRA_LOADING (listagem parcial). */
     private Map<String, JSObject> safChildren(Uri tree, int[] dupCount) throws Exception {
         Map<String, JSObject> out = new java.util.concurrent.ConcurrentHashMap<>();
         String treeDoc = DocumentsContract.getTreeDocumentId(tree);
@@ -486,7 +488,7 @@ public class FilesPlugin extends Plugin {
             DocumentsContract.Document.COLUMN_SIZE,
             DocumentsContract.Document.COLUMN_LAST_MODIFIED };
         SAF_LAST_LOADING = false;
-        final int PAGE = 2000;
+        final int PAGE = 500;
         for (int page = 0; page < 50; page++) {
         Cursor c = null;
         boolean paged = false;
@@ -495,6 +497,8 @@ public class FilesPlugin extends Plugin {
                 Bundle b = new Bundle();
                 b.putInt(ContentResolver.QUERY_ARG_LIMIT, PAGE);
                 b.putInt(ContentResolver.QUERY_ARG_OFFSET, page * PAGE);
+                b.putString(ContentResolver.QUERY_ARG_SORT_ORDER,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME + " ASC");
                 c = getContext().getContentResolver().query(children, proj, b, null);
                 paged = c != null;
             } catch (Exception e) {
@@ -534,7 +538,8 @@ public class FilesPlugin extends Plugin {
         } finally {
             c.close();
         }
-        if (!paged || rows < PAGE || added == 0) break; /* ultima pagina ou provider ignorou o offset */
+        if (!paged || added == 0) break; /* provider ignorou o offset (pagina repetida) */
+        if (rows < PAGE) break; /* pagina curta = ultima */
         }
         return out;
     }
