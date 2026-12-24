@@ -647,15 +647,6 @@ public class FilesPlugin extends Plugin {
                 if (doc != null) return doc;
             } catch (Exception e) { /* provider sem query por nome */ }
         }
-        for (String v : variants) {
-            try {
-                Uri search = DocumentsContract.buildSearchDocumentsUri(safDocUri(tree, treeDoc), v);
-                if (search == null) continue;
-                doc = safCursorFind(tree,
-                    getContext().getContentResolver().query(search, proj, null, null, null), name);
-                if (doc != null) return doc;
-            } catch (Exception e) { /* provider sem busca */ }
-        }
         return null;
     }
 
