@@ -567,7 +567,9 @@ public class FilesPlugin extends Plugin {
     }
 
     private JSObject safCacheFind(Uri tree, String name) {
-        Map<String, JSObject> cache = safChildrenCached(tree, false);
+        Map<String, JSObject> cache;
+        try { cache = safChildrenCached(tree, false); }
+        catch (Exception e) { return null; }
         JSObject doc = cache.get(name);
         if (doc != null) return doc;
         String key = safNameKey(name);
