@@ -920,6 +920,17 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
           <input class="inp" id="syTok" type="password" placeholder="Token do GitHub (permissão gist)" autocomplete="off" spellcheck="false" aria-label="Token do GitHub">
           <div class="row"><button class="btn pri" id="syNow">Sincronizar agora</button><label class="note" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="syAuto"> automático</label></div>
           <div class="note" id="syRes">Vai para um Gist secreto no seu GitHub: palavras conhecidas, nomes, traduções/explicações da IA, legendas guardadas, onde você parou e a coleção do Anki (sem as mídias). NÃO vão suas chaves da IA. Use um token só com a permissão “gist” (nada além disso).</div>
+          <h3>AnkiWeb</h3>
+          <div class="note">Sincroniza a coleção do Anki (cartões, notas, revisões e mídias) direto com o AnkiWeb, só com as modificações — o mesmo que o AnkiDroid faz. Palavras conhecidas, legendas e ajustes continuam no Gist/Drive acima. A senha nunca é guardada: só a chave de acesso da conta.</div>
+          <div id="awLogin">
+            <input class="inp" id="awEmail" type="email" placeholder="E-mail do AnkiWeb" autocomplete="off" spellcheck="false" aria-label="E-mail do AnkiWeb">
+            <input class="inp" id="awPass" type="password" placeholder="Senha do AnkiWeb" autocomplete="off" spellcheck="false" aria-label="Senha do AnkiWeb">
+          </div>
+          <div id="awAcct" hidden>
+            <div class="note" id="awWho"></div>
+          </div>
+          <div class="row"><button class="btn pri" id="awSync">Sincronizar com o AnkiWeb</button><button class="btn" id="awCancel" hidden>Cancelar</button><button class="btn" id="awOut">Sair</button><button class="btn" id="awRestore" hidden>Restaurar cópia pré-AnkiWeb</button></div>
+          <div class="note" id="awRes"></div>
           <h3>Cores das palavras</h3>
           <div class="row"><button class="btn" id="akRef">Atualizar as cores</button><button class="btn" id="akOpenAnki">Abrir o Anki</button></div>
           <div class="note" id="akLem"></div>
@@ -2373,6 +2384,7 @@ else if (typeof exports === 'object'){
     } catch (e) { /* segue assim mesmo */ }
     try {
       const colRow = rows(db, 'select crt, mod, ver, conf, models, decks, dconf from col')[0];
+      let colExtra={}; try{ colExtra=rows(db,'select scm, usn, ls from col')[0]||{} }catch(e){}
       if (!colRow) throw new Error('coleção vazia');
       const col = { v: 1, crt: colRow.crt, ver: colRow.ver, decks: new Map(), dconf: new Map(), models: new Map(), notes: new Map(), cards: new Map(), revlog: [], conf: {} };
       const modern = hasTable(db, 'deck_config');
@@ -2446,6 +2458,9 @@ else if (typeof exports === 'object'){
       }
       for (const d of [...col.decks.values()]) if (d.dyn) col.decks.delete(d.id);
       col.lastRevId = col.revlog.length ? col.revlog[col.revlog.length - 1].id : 0;
+      col.mod = colRow.mod; col.scm = colExtra.scm; col.usn = colExtra.usn; col.ls = colExtra.ls;
+      col.graves = {}; col.gravesAck = {};
+      try{ for(const g of rows(db,'select oid, type from graves')){ const k=(g.type===0?'c':g.type===1?'n':'d')+g.oid; col.graves[k]=Date.now(); col.gravesAck[k]=true } }catch(e){}
       col.stats = { returned, modern };
       return col;
     } finally { db.close(); }
@@ -2601,19 +2616,20 @@ else if (typeof exports === 'object'){
       if (!dconf[1]) dconf[1] = dconfToLegacy(1, 'Default', Math.floor(nowMs / 1000), DEF_DCONF());
       for (const d of Object.values(decks)) if (!dconf[d.conf]) d.conf = 1;
       db.run('BEGIN');
-      db.run('INSERT INTO col VALUES(1,?,?,?,11,0,0,0,?,?,?,?,?)', [o.crt, nowMs, nowMs, JSON.stringify(o.conf), JSON.stringify(mods), JSON.stringify(decks), JSON.stringify(dconf), '{}']);
+      if(o.rowUsn!=null){ for(const x of Object.values(mods))x.usn=o.rowUsn; for(const x of Object.values(decks))x.usn=o.rowUsn; for(const x of Object.values(dconf))x.usn=o.rowUsn }
+      db.run('INSERT INTO col VALUES(1,?,?,?,11,0,?,?,?,?,?,?,?)', [o.crt, nowMs, o.scm!=null?o.scm:nowMs, o.colUsn||0, o.ls||0, JSON.stringify(o.conf), JSON.stringify(mods), JSON.stringify(decks), JSON.stringify(dconf), '{}']);
       const sn = db.prepare('INSERT INTO notes VALUES(?,?,?,?,?,?,?,?,?,?,?)');
       for (const n of o.notes) {
         const m = byId.get(n.mid), k = m ? m.flds.length : n.flds.length, f = n.flds.slice(0, k); while (f.length < k) f.push('');
         const sf = plainField(f[m ? Math.min(m.sortf | 0, k - 1) : 0]), first = plainField(f[0]);
-        sn.run([n.id, n.guid, n.mid, n.mod | 0, -1, n.tags && n.tags.length ? ' ' + n.tags.join(' ') + ' ' : '', f.join('\x1f'), NUMLIKE.test(sf) ? sf.trim() : sf, csumOf(first), n.flags | 0, n.data || '']);
+        sn.run([n.id, n.guid, n.mid, n.mod | 0, o.rowUsn!=null?o.rowUsn:-1, n.tags && n.tags.length ? ' ' + n.tags.join(' ') + ' ' : '', f.join('\x1f'), NUMLIKE.test(sf) ? sf.trim() : sf, csumOf(first), n.flags | 0, n.data || '']);
       }
       sn.free();
       const sc = db.prepare('INSERT INTO cards VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
-      for (const c of o.cards) sc.run([c.id, c.nid, c.did, c.ord, c.mod | 0, -1, c.type, c.queue, c.due, c.ivl, c.factor, c.reps, c.lapses, c.left | 0, c.odue | 0, c.odid | 0, c.flags | 0, JSON.stringify(c.data || {})]);
+      for (const c of o.cards) sc.run([c.id, c.nid, c.did, c.ord, c.mod | 0, o.rowUsn!=null?o.rowUsn:-1, c.type, c.queue, c.due, c.ivl, c.factor, c.reps, c.lapses, c.left | 0, c.odue | 0, c.odid | 0, c.flags | 0, JSON.stringify(c.data || {})]);
       sc.free();
       const sr = db.prepare('INSERT INTO revlog VALUES(?,?,?,?,?,?,?,?,?)');
-      for (const r of o.revlog) sr.run([r.id, r.cid, -1, r.ease, r.ivl, r.lastIvl, r.factor, r.time, r.type]);
+      for (const r of o.revlog) sr.run([r.id, r.cid, o.rowUsn!=null?o.rowUsn:-1, r.ease, r.ivl, r.lastIvl, r.factor, r.time, r.type]);
       sr.free();
       db.run('COMMIT');
       return db.export();
@@ -4340,7 +4356,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.24-1453'; let NATVER='';
+const APPVER='2026.12.24-1830'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -5897,7 +5913,7 @@ $('#txtIn').onchange=async e=>{ const fs=[...e.target.files]; e.target.value='';
   if(!/[가-힣]/.test(t)){ $('#addRes').textContent='Não achei palavras em coreano nesse arquivo.'; return }
   showAdd(addFromText(t)); toast('Palavras do arquivo adicionadas') };
 function backupData(){
-  const pr=Object.assign({},prefs); delete pr.olKey; delete pr.gKeys; delete pr.syTok;
+  const pr=Object.assign({},prefs); delete pr.olKey; delete pr.gKeys; delete pr.syTok; delete pr.awHkey; delete pr.awEmail; delete pr.awPass;
   if(!KFIX)KFIX=lsGet0('mf-kfix',{}); return {app:'minerador-frases',ver:1,names:[...NAMES],at:new Date().toISOString(),known:[...known],kfix:KFIX,learn:LEARN,ldel:LDEL,glm:GLM,glms:GLMS,cards,gla:GLA,glc:GLC,ai:{cache:AI.cache,saved:AI.saved},pos:lsGet('mf-pos',{}),seen:lsGet('mf-seen',{}),off:lsGet('mf-off',{}),deck:lsGet('mf-deck',''),prefs:pr,stat:stSnapOut()};
 }
 async function importBackupData(d,applyPrefsToo){
@@ -7151,20 +7167,20 @@ const anAll=store=>anOpen().then(db=>new Promise((res,rej)=>{ const r=db.transac
 /* ---- guardar/ler a coleção (base) ---- */
 const CARDK=['id','nid','did','ord','mod','usn','type','queue','due','ivl','factor','reps','lapses','left','odue','odid','flags'];
 function anPack(col){
-  const R=col.revlog, rv={id:[],cid:[],ease:[],ivl:[],lastIvl:[],factor:[],time:[],type:[]};
-  for(const r of R){ rv.id.push(r.id); rv.cid.push(r.cid); rv.ease.push(r.ease); rv.ivl.push(r.ivl); rv.lastIvl.push(r.lastIvl); rv.factor.push(r.factor); rv.time.push(r.time); rv.type.push(r.type) }
-  return { v:1, meta:{crt:col.crt,creationOffset:col.creationOffset,rollover:col.rollover,conf:col.conf,baseId:col.baseId,baseAt:col.baseAt||0,importedAt:col.importedAt,src:col.src||'',incl:col.incl||{},graves:col.graves||{}},
+  const R=col.revlog, rv={id:[],cid:[],ease:[],ivl:[],lastIvl:[],factor:[],time:[],type:[],usn:[]};
+  for(const r of R){ rv.id.push(r.id); rv.cid.push(r.cid); rv.ease.push(r.ease); rv.ivl.push(r.ivl); rv.lastIvl.push(r.lastIvl); rv.factor.push(r.factor); rv.time.push(r.time); rv.type.push(r.type); rv.usn.push(r.usn==null?-1:r.usn) }
+  return { v:1, meta:{crt:col.crt,creationOffset:col.creationOffset,rollover:col.rollover,conf:col.conf,baseId:col.baseId,baseAt:col.baseAt||0,importedAt:col.importedAt,src:col.src||'',incl:col.incl||{},graves:col.graves||{},gravesAck:col.gravesAck||{},confRaw:col.confRaw||null,tagsRaw:col.tagsRaw||null},
     decks:[...col.decks.values()], dconf:[...col.dconf.values()].map(d=>({...d,c:{...d.c,other:null}})), models:[...col.models.values()],
-    notes:[...col.notes.values()].map(n=>[n.id,n.guid,n.mid,n.mod,n.tags.join(' '),n.flds.join('\x1f'),n.flags||0,n._t||0]),
+    notes:[...col.notes.values()].map(n=>[n.id,n.guid,n.mid,n.mod,n.tags.join(' '),n.flds.join('\x1f'),n.flags||0,n._t||0,n.usn==null?-1:n.usn,n.data||'']),
     cards:[...col.cards.values()].map(c=>[...CARDK.map(k=>c[k]),JSON.stringify(c.data||{}),c._t||0]), revlog:rv };
 }
 function anUnpack(o){
   const m=o.meta, col={crt:m.crt,creationOffset:m.creationOffset,rollover:m.rollover,conf:m.conf||{},baseId:m.baseId,baseAt:m.baseAt||0,importedAt:m.importedAt,src:m.src,incl:m.incl||{},graves:m.graves||{},
-    decks:new Map(), dconf:new Map(), models:new Map(), notes:new Map(), cards:new Map(), revlog:[]};
+    decks:new Map(), dconf:new Map(), models:new Map(), notes:new Map(), cards:new Map(), revlog:[], gravesAck:m.gravesAck||{}, confRaw:m.confRaw||null, tagsRaw:m.tagsRaw||null};
   for(const d of o.decks)col.decks.set(d.id,d); for(const d of o.dconf)col.dconf.set(d.id,{...d,c:{...SRSX.DEFAULT_CONF,...d.c}}); for(const x of o.models)col.models.set(x.id,x);
-  for(const a of o.notes)col.notes.set(a[0],{id:a[0],guid:a[1],mid:a[2],mod:a[3],tags:String(a[4]||'').split(' ').filter(Boolean),flds:String(a[5]).split('\x1f'),flags:a[6]||0,_t:a[7]||0});
+  for(const a of o.notes)col.notes.set(a[0],{id:a[0],guid:a[1],mid:a[2],mod:a[3],tags:String(a[4]||'').split(' ').filter(Boolean),flds:String(a[5]).split('\x1f'),flags:a[6]||0,_t:a[7]||0,usn:a[8]==null?-1:a[8],data:a[9]||''});
   for(const a of o.cards){ const c={}; CARDK.forEach((k,i)=>c[k]=a[i]); let d={}; try{ d=JSON.parse(a[CARDK.length]||'{}')||{} }catch(e){} c.data=d; c._t=a[CARDK.length+1]||0; col.cards.set(c.id,c) }
-  const rv=o.revlog; for(let i=0;i<rv.id.length;i++)col.revlog.push({id:rv.id[i],cid:rv.cid[i],usn:-1,ease:rv.ease[i],ivl:rv.ivl[i],lastIvl:rv.lastIvl[i],factor:rv.factor[i],time:rv.time[i],type:rv.type[i]});
+  const rv=o.revlog; for(let i=0;i<rv.id.length;i++)col.revlog.push({id:rv.id[i],cid:rv.cid[i],usn:rv.usn&&rv.usn[i]!=null?rv.usn[i]:-1,ease:rv.ease[i],ivl:rv.ivl[i],lastIvl:rv.lastIvl[i],factor:rv.factor[i],time:rv.time[i],type:rv.type[i]});
   return col;
 }
 function anIndex(col){ SRSX.indexDecks(col); SRSX.indexRevlog(col); col.lastRevId=col.revlog.length?col.revlog[col.revlog.length-1].id:0; AKN.lastId=Math.max(AKN.lastId,...[...col.notes.keys()].slice(-50),...[...col.cards.keys()].slice(-50),0) }
@@ -9913,6 +9929,1016 @@ async function loadDict(){
   const text=await new Response(new Blob([bin]).stream().pipeThrough(ds)).text();
   return JSON.parse(text);
 }
+/*AW-PURE-START*/
+/* ==================== Sincronização com o AnkiWeb (protocolo v11) ====================
+   Núcleo sem DOM: o app injeta transporte HTTP nativo, estado, coleção e mídias.
+   Só a coleção/cartões/mídias vão para o AnkiWeb; palavras conhecidas, legendas e
+   ajustes continuam no Gist/Drive leve. A senha nunca é guardada: só o hkey. */
+const AWX=(()=>{
+'use strict';
+const CLIENT='anki,25.09 (minerador),android';
+const DEF_ENDPOINT='https://sync.ankiweb.net/';
+const TE2=new TextEncoder(), TD2=new TextDecoder();
+const clone=o=>o==null?o:JSON.parse(JSON.stringify(o));
+const nowMs=()=>Date.now();
+/* ---------- bytes / base64 ---------- */
+function b64enc(u){ let s=''; for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000)); return btoa(s) }
+function b64dec(s){ const bin=atob(s||''); const u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i); return u }
+function concatBytes(parts){ let n=0; for(const p of parts)n+=p.length; const o=new Uint8Array(n); let k=0; for(const p of parts){ o.set(p,k); k+=p.length } return o }
+/* ---------- SHA-1 (bytes -> hex) ---------- */
+function sha1Bytes(m){
+  const l=m.length, n=((l+8)>>6)+1, w=new Uint32Array(n*16);
+  for(let i=0;i<l;i++)w[i>>2]|=m[i]<<(24-(i%4)*8);
+  w[l>>2]|=0x80<<(24-(l%4)*8); w[n*16-1]=l*8;
+  let h0=0x67452301,h1=0xEFCDAB89,h2=0x98BADCFE,h3=0x10325476,h4=0xC3D2E1F0; const x=new Uint32Array(80);
+  const rl=(v,k)=>(v<<k)|(v>>>(32-k));
+  for(let b=0;b<n;b++){
+    for(let i=0;i<16;i++)x[i]=w[b*16+i];
+    for(let i=16;i<80;i++)x[i]=rl(x[i-3]^x[i-8]^x[i-14]^x[i-16],1);
+    let a=h0,bb=h1,c=h2,d=h3,e=h4;
+    for(let i=0;i<80;i++){
+      let f,k;
+      if(i<20){ f=(bb&c)|(~bb&d); k=0x5A827999 } else if(i<40){ f=bb^c^d; k=0x6ED9EBA1 }
+      else if(i<60){ f=(bb&c)|(bb&d)|(c&d); k=0x8F1BBCDC } else { f=bb^c^d; k=0xCA62C1D6 }
+      const t=(rl(a,5)+f+e+k+x[i])>>>0; e=d; d=c; c=rl(bb,30); bb=a; a=t;
+    }
+    h0=(h0+a)>>>0; h1=(h1+bb)>>>0; h2=(h2+c)>>>0; h3=(h3+d)>>>0; h4=(h4+e)>>>0;
+  }
+  return [h0,h1,h2,h3,h4].map(v=>v.toString(16).padStart(8,'0')).join('');
+}
+const sha1Text=t=>sha1Bytes(TE2.encode(String(t==null?'':t)));
+/* ---------- zstd: frame válido só com blocos crus (sem biblioteca p/ compactar) ---------- */
+function zstdRaw(u){
+  const parts=[]; const head=new Uint8Array(4+1+8);
+  head.set([0x28,0xB5,0x2F,0xFD],0);
+  head[4]=0xE0; /* FCS flag=3 (8 bytes) + single segment (sem Window_Descriptor), sem checksum/dict */
+  let sz=u.length; for(let i=0;i<8;i++){ head[5+i]=sz&0xFF; sz=Math.floor(sz/256) }
+  parts.push(head);
+  if(!u.length){ parts.push(new Uint8Array([1,0,0])); return concatBytes(parts) }
+  for(let off=0;off<u.length;){
+    const n=Math.min(128*1024,u.length-off), last=off+n>=u.length;
+    const v=(last?1:0)|(0<<1)|(n<<3); /* bloco cru: tipo 0 */
+    parts.push(new Uint8Array([v&0xFF,(v>>8)&0xFF,(v>>16)&0xFF]));
+    parts.push(u.subarray(off,off+n)); off+=n;
+  }
+  return concatBytes(parts);
+}
+/* ---------- zip simples (store) p/ mídia ---------- */
+const CRC_T=(()=>{ const t=new Uint32Array(256); for(let i=0;i<256;i++){ let c=i; for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1; t[i]=c>>>0 } return t })();
+function crc32(u){ let c=0xFFFFFFFF; for(let i=0;i<u.length;i++)c=CRC_T[(c^u[i])&0xFF]^(c>>>8); return (c^0xFFFFFFFF)>>>0 }
+function zipStore(entries){ /* entries: [{name,data:Uint8Array}] */
+  const parts=[], cen=[]; let off=0;
+  for(const e of entries){
+    const nm=TE2.encode(e.name), crc=crc32(e.data);
+    const lh=new DataView(new ArrayBuffer(30));
+    lh.setUint32(0,0x04034b50,true); lh.setUint16(4,20,true); lh.setUint16(6,0x0800,true);
+    lh.setUint16(8,0,true); lh.setUint16(10,0,true); lh.setUint16(12,0x21,true);
+    lh.setUint32(14,crc,true); lh.setUint32(18,e.data.length,true); lh.setUint32(22,e.data.length,true);
+    lh.setUint16(26,nm.length,true); lh.setUint16(28,0,true);
+    parts.push(new Uint8Array(lh.buffer),nm,e.data);
+    const ch=new DataView(new ArrayBuffer(46));
+    ch.setUint32(0,0x02014b50,true); ch.setUint16(4,20,true); ch.setUint16(6,20,true);
+    ch.setUint16(8,0x0800,true); ch.setUint16(10,0,true); ch.setUint16(12,0,true); ch.setUint16(14,0x21,true);
+    ch.setUint32(16,crc,true); ch.setUint32(20,e.data.length,true); ch.setUint32(24,e.data.length,true);
+    ch.setUint16(28,nm.length,true); ch.setUint32(42,off,true);
+    cen.push(new Uint8Array(ch.buffer),nm);
+    off+=30+nm.length+e.data.length;
+  }
+  let cdSize=0; for(const p of cen)cdSize+=p.length;
+  const end=new DataView(new ArrayBuffer(22));
+  end.setUint32(0,0x06054b50,true); end.setUint16(8,entries.length,true); end.setUint16(10,entries.length,true);
+  end.setUint32(12,cdSize,true); end.setUint32(16,off,true);
+  return concatBytes([...parts,...cen,new Uint8Array(end.buffer)]);
+}
+async function zipRead(u,inflateRaw){
+  const dv=new DataView(u.buffer,u.byteOffset,u.byteLength); let e=-1;
+  for(let i=u.length-22;i>=0;i--)if(dv.getUint32(i,true)===0x06054b50){ e=i; break }
+  if(e<0)throw new Error('resposta de mídia não é um zip válido');
+  const n=dv.getUint16(e+10,true), cdOff=dv.getUint32(e+16,true);
+  const out=new Map(); let off=cdOff;
+  for(let k=0;k<n;k++){
+    if(off+46>u.length||dv.getUint32(off,true)!==0x02014b50)throw new Error('zip de mídia corrompido');
+    const method=dv.getUint16(off+10,true), csize=dv.getUint32(off+20,true);
+    const nl=dv.getUint16(off+28,true), xl=dv.getUint16(off+30,true), cl=dv.getUint16(off+32,true);
+    const lho=dv.getUint32(off+42,true);
+    const name=TD2.decode(u.subarray(off+46,off+46+nl));
+    const start=lho+30+dv.getUint16(lho+26,true)+dv.getUint16(lho+28,true);
+    const raw=u.subarray(start,start+csize);
+    let data;
+    if(method===0)data=new Uint8Array(raw);
+    else if(method===8){ if(!inflateRaw)throw new Error('aparelho não descompacta o zip de mídia'); data=await inflateRaw(new Uint8Array(raw)) }
+    else throw new Error('compressão zip de mídia não suportada ('+method+')');
+    out.set(name,data);
+    off+=46+nl+xl+cl;
+  }
+  return out;
+}
+/* ---------- conversões coleção <-> formato do servidor (schema 11) ---------- */
+function plainField(env,t){
+  if(env.ACX&&env.ACX.stripHtml)return env.ACX.stripHtml(String(t==null?'':t));
+  return String(t==null?'':t).replace(/<[^>]*>/g,'').replace(/\[sound:[^\]]*\]/g,'').trim();
+}
+function noteRow(env,col,n,usn){
+  const m=col.models.get(n.mid), k=m?m.flds.length:n.flds.length;
+  const f=n.flds.slice(0,k); while(f.length<k)f.push('');
+  const sf=plainField(env,f[m?Math.min(m.sortf|0,k-1):0]);
+  const sfld=/^\s*-?\d+\s*$/.test(sf)?sf.trim():sf;
+  const csum=parseInt(sha1Text(plainField(env,f[0])).slice(0,8),16);
+  return [n.id,n.guid,n.mid,n.mod|0,usn,n.tags&&n.tags.length?' '+n.tags.join(' ')+' ':'',f.join('\x1f'),sfld,csum,n.flags|0,n.data||''];
+}
+function noteFromRow(r){
+  return {id:r[0],guid:r[1],mid:r[2],mod:r[3]|0,usn:r[4],tags:String(r[5]||'').trim().split(/\s+/).filter(Boolean),
+    flds:String(r[6]==null?'':r[6]).split('\x1f'),flags:r[9]|0,data:r[10]||'',_t:0};
+}
+function cardRow(c,usn){
+  return [c.id,c.nid,c.did,c.ord|0,c.mod|0,usn,c.type|0,c.queue|0,c.due|0,c.ivl|0,c.factor|0,c.reps|0,c.lapses|0,
+    c.left|0,c.odue|0,c.odid|0,c.flags|0,JSON.stringify(c.data||{})];
+}
+function cardFromRow(r){
+  let data={}; try{ data=JSON.parse(r[17]||'{}')||{} }catch(e){} if(typeof data!=='object')data={};
+  return {id:r[0],nid:r[1],did:r[2],ord:r[3]|0,mod:r[4]|0,usn:r[5],type:r[6]|0,queue:r[7]|0,due:r[8]|0,ivl:r[9]|0,
+    factor:r[10]|0,reps:r[11]|0,lapses:r[12]|0,left:r[13]|0,odue:r[14]|0,odid:r[15]|0,flags:r[16]|0,data,_t:0};
+}
+const revRow=(r,usn)=>[r.id,r.cid,usn,r.ease|0,r.ivl|0,r.lastIvl|0,r.factor|0,r.time|0,r.type|0];
+const revFromRow=r=>({id:r[0],cid:r[1],usn:r[2],ease:r[3]|0,ivl:r[4]|0,lastIvl:r[5]|0,factor:r[6]|0,time:r[7]|0,type:r[8]|0});
+function deckFromLegacy(j,usn){
+  const t=k=>(Array.isArray(j[k])?j[k]:[0,0]);
+  const maxDay=Math.max(t('timeToday')[0],t('newToday')[0],t('revToday')[0]);
+  const d={id:j.id,name:j.name,mod:j.mod|0,usn,_t:0,collapsed:!!j.collapsed,browserCollapsed:!!j.browserCollapsed,
+    common:{lastDayStudied:maxDay,newStudied:t('newToday')[0]===maxDay?t('newToday')[1]:0,
+      reviewStudied:t('revToday')[0]===maxDay?t('revToday')[1]:0,msStudied:t('timeToday')[1]||0,
+      learnStudied:t('lrnToday')[0]===maxDay?t('lrnToday')[1]:0},_raw:clone(j)};
+  if(j.dyn){ d.dyn=true; d.conf=0 }
+  else{ d.conf=+j.conf||1; d.desc=j.desc||''; d.extendNew=j.extendNew|0; d.extendRev=j.extendRev|0;
+    if(j.reviewLimit!=null)d.reviewLimit=j.reviewLimit; if(j.newLimit!=null)d.newLimit=j.newLimit;
+    if(j.reviewLimitToday)d.reviewLimitToday=j.reviewLimitToday; if(j.newLimitToday)d.newLimitToday=j.newLimitToday;
+    if(j.desiredRetention!=null)d.desiredRetention=j.desiredRetention/100; if(j.md)d.md=true }
+  return d;
+}
+function modelFromLegacy(j,usn){
+  return {id:j.id,name:j.name,mod:j.mod|0,usn,_t:0,type:j.type|0,sortf:j.sortf|0,css:j.css||'',
+    flds:(j.flds||[]).map((f,k)=>({...f,ord:f.ord!=null?f.ord:k})),
+    tmpls:(j.tmpls||[]).map((t,k)=>({...t,ord:t.ord!=null?t.ord:k,qfmt:t.qfmt||'',afmt:t.afmt||'',did:t.did||0})),
+    _raw:clone(j)};
+}
+function dconfFromLegacy(env,j,usn){
+  const c=env.ACX.dconfFromLegacy(j);
+  return {id:j.id,name:j.name||'Default',mod:j.mod|0,usn,_t:0,c,_raw:clone(j)};
+}
+function legacyConf(col){
+  const cf=col.conf||{}, decks=[...col.decks.values()].filter(d=>!d.dyn);
+  const dkIds=new Set(decks.map(d=>d.id));
+  const curDeck=dkIds.has(cf.curDeck)?cf.curDeck:1;
+  const nextPos=Math.max(cf.nextPos||1,...[...col.cards.values()].filter(c=>c.type===0).map(c=>c.due+1),1);
+  const mapped={activeDecks:[curDeck],addToCur:true,collapseTime:cf.collapseTime!=null?cf.collapseTime:1200,
+    curDeck,curModel:String(col.models.size?[...col.models.keys()][0]:1),dueCounts:cf.dueCounts!==false,
+    estTimes:cf.estTimes!==false,newBury:true,newSpread:0,nextPos,sortBackwards:false,sortType:'noteFld',
+    timeLim:0,schedVer:2,rollover:col.rollover!=null?col.rollover:4,fsrs:!!cf.fsrs,
+    fsrsShortTermWithStepsEnabled:!!cf.fsrsShortTermWithStepsEnabled,loadBalancerEnabled:cf.loadBalancerEnabled!==false,
+    newCardsIgnoreReviewLimit:!!cf.newCardsIgnoreReviewLimit,applyAllParentLimits:!!cf.applyAllParentLimits,
+    dayLearnFirst:!!cf.dayLearnFirst,lastUnburied:cf.lastUnburied||0};
+  if(col.creationOffset!=null)mapped.creationOffset=col.creationOffset;
+  return {...clone(col.confRaw||{}),...mapped};
+}
+function confFromLegacy(col,j){
+  col.confRaw=clone(j||{});
+  const cf=j||{};
+  col.conf={...(col.conf||{}),
+    fsrs:!!cf.fsrs,fsrsShortTermWithStepsEnabled:!!cf.fsrsShortTermWithStepsEnabled,
+    loadBalancerEnabled:cf.loadBalancerEnabled!==false,newCardsIgnoreReviewLimit:!!cf.newCardsIgnoreReviewLimit,
+    applyAllParentLimits:!!cf.applyAllParentLimits,collapseTime:cf.collapseTime!=null?cf.collapseTime:1200,
+    curDeck:cf.curDeck||1,nextPos:cf.nextPos||1,lastUnburied:cf.lastUnburied||0,
+    dayLearnFirst:!!cf.dayLearnFirst,estTimes:cf.estTimes!==false,dueCounts:cf.dueCounts!==false};
+  if(cf.creationOffset!=null)col.creationOffset=cf.creationOffset;
+  if(cf.rollover!=null)col.rollover=cf.rollover;
+}
+/* pendente = nunca sincronizou (usn -1/sem usn) ou mexeu depois da última sincronização */
+function isDirty(o,lastSyncMs){
+  if(!o)return false;
+  if(o.usn==null||o.usn===-1)return true;
+  return (o._t||0)>lastSyncMs;
+}
+class AWCancel extends Error{ constructor(rep){ super('cancelado'); this.awCancel=true; this.report=rep } }
+class AWSanity extends Error{ constructor(){ super('a conferência de contagens não fechou'); this.awSanity=true } }
+
+/* ================= cliente ================= */
+function createClient(env){
+  const status=m=>{ try{ env.status&&env.status(m) }catch(e){} };
+  const checkCancel=rep=>{ if(env.isCancelled&&env.isCancelled())throw new AWCancel(rep) };
+  let state=null, session='', report=null;
+  const saveState=async()=>{ await env.setState(clone(state)) };
+  function endpoint(){ return (state&&state.endpoint)||DEF_ENDPOINT }
+  async function rawHttp(url,headers,body){
+    checkCancel(report);
+    report.bytesUp+=body?body.length:0;
+    const r=await env.http({url,method:'POST',headers,body});
+    report.bytesDown+=(r.body?r.body.length:0);
+    return r;
+  }
+  /* POST {endpoint}sync/<método> ou msync/<método>; segue 308/301/302/307
+     preservando método, corpo e cabeçalhos, e guarda o endpoint novo. */
+  async function call(path,payload,opts){
+    opts=opts||{};
+    let body;
+    if(opts.rawBytes)body=payload;
+    else body=zstdRaw(TE2.encode(JSON.stringify(payload==null?{}:payload)));
+    const headers={'anki-sync':JSON.stringify({v:11,k:(state&&state.hkey)||'',c:CLIENT,s:session}),
+      'Content-Type':'application/octet-stream'};
+    let url=endpoint().replace(/\/?$/,'/')+path;
+    for(let hop=0;hop<=5;hop++){
+      const r=await rawHttp(url,headers,body);
+      const hdrs={}; for(const [k,v] of Object.entries(r.headers||{}))hdrs[String(k).toLowerCase()]=v;
+      if([301,302,307,308].includes(r.status)&&hdrs.location){
+        if(hop===5)throw new Error('o AnkiWeb redirecionou demais');
+        url=new URL(hdrs.location,url).href;
+        const m=url.match(/^(https:\/\/[^/]+\/)(?:sync|msync)\//);
+        if(m&&state){ state.endpoint=m[1]; await saveState() }
+        continue;
+      }
+      if(r.finalUrl){
+        const m=String(r.finalUrl).match(/^(https:\/\/[^/]+\/)(?:sync|msync)\//);
+        if(m&&state&&state.endpoint!==m[1]){ state.endpoint=m[1]; await saveState() }
+      }
+      let bytes=r.body||new Uint8Array(0);
+      if(hdrs['anki-original-size']!=null&&bytes.length){
+        const z=env.fzstd||(typeof fzstd!=='undefined'?fzstd:null);
+        if(!z)throw new Error('zstd não carregou no app');
+        bytes=z.decompress(bytes);
+      }
+      if(r.status===403&&path==='sync/hostKey')throw new Error('e-mail ou senha do AnkiWeb incorretos');
+      if(r.status===401||r.status===403){
+        if(state){ state.hkey=''; await saveState() }
+        throw new Error('a sessão do AnkiWeb expirou; entre de novo com e-mail e senha');
+      }
+      if(r.status<200||r.status>=300){
+        const txt=TD2.decode(bytes.subarray(0,300)).trim();
+        throw new Error('AnkiWeb respondeu HTTP '+r.status+(txt?': '+txt:''));
+      }
+      if(opts.rawResponse)return bytes;
+      const txt=TD2.decode(bytes).trim();
+      if(!txt)return null;
+      let data; try{ data=JSON.parse(txt) }catch(e){ return txt }
+      if(opts.msync){
+        if(data&&typeof data==='object'&&'data' in data){
+          if(data.err)throw new Error('AnkiWeb (mídia): '+data.err);
+          return data.data;
+        }
+        return data;
+      }
+      return data;
+    }
+    throw new Error('o AnkiWeb redirecionou demais');
+  }
+  const syncCall=(m,p,o)=>call('sync/'+m,p,o);
+  const mediaCall=(m,p,o)=>call('msync/'+m,p,{...(o||{}),msync:true});
+
+  function graveKey(type,id){ return (type===0?'c':type===1?'n':'d')+id }
+  function applyGravesTo(col,graves){
+    col.graves=col.graves||{}; col.gravesAck=col.gravesAck||{};
+    let n=0; const t=nowMs();
+    const del=(type,ids)=>{
+      for(const id of ids||[]){
+        const k=graveKey(type,id);
+        if(!col.graves[k]){ col.graves[k]=t; n++ }
+        col.gravesAck[k]=true; /* veio do servidor: não devolve */
+        if(type===0)col.cards.delete(id);
+        else if(type===1){ col.notes.delete(id); for(const c of [...col.cards.values()])if(c.nid===id)col.cards.delete(c.id) }
+        else col.decks.delete(id);
+      }
+    };
+    del(0,graves&&graves.cards); del(1,graves&&graves.notes); del(2,graves&&graves.decks);
+    return n;
+  }
+  function pendingGraves(col){
+    const ack=col.gravesAck||{}, out={cards:[],notes:[],decks:[]};
+    for(const k of Object.keys(col.graves||{})){
+      if(ack[k])continue;
+      const id=+k.slice(1); if(!id)continue;
+      if(k[0]==='c')out.cards.push(id); else if(k[0]==='n')out.notes.push(id); else if(k[0]==='d')out.decks.push(id);
+    }
+    return out;
+  }
+  function mergeChanges(col,changes,serverUsn,lastSyncMs){
+    if(!changes)return;
+    for(const j of changes.models||[]){
+      const cur=col.models.get(j.id);
+      if(!cur||(j.mod|0)>(cur.mod|0)||((j.mod|0)===(cur.mod|0)&&!isDirty(cur,lastSyncMs)))
+        col.models.set(j.id,modelFromLegacy(j,serverUsn));
+    }
+    const decksArr=(changes.decks&&changes.decks[0])||[], dconfArr=(changes.decks&&changes.decks[1])||[];
+    for(const j of decksArr){
+      const cur=col.decks.get(j.id);
+      if(!cur||(j.mod|0)>(cur.mod|0)||((j.mod|0)===(cur.mod|0)&&!isDirty(cur,lastSyncMs)))
+        col.decks.set(j.id,deckFromLegacy(j,serverUsn));
+    }
+    for(const j of dconfArr){
+      const cur=col.dconf.get(j.id);
+      if(!cur||(j.mod|0)>(cur.mod|0)||((j.mod|0)===(cur.mod|0)&&!isDirty(cur,lastSyncMs)))
+        col.dconf.set(j.id,dconfFromLegacy(env,j,serverUsn));
+    }
+    if(changes.conf)confFromLegacy(col,changes.conf);
+    if(changes.crt)col.crt=changes.crt;
+    if(changes.tags)col.tagsRaw=changes.tags;
+  }
+  function sendableModel(m,serverUsn){
+    if(m._raw&&!isDirty(m,state.lastSyncMs||0))return {...clone(m._raw),usn:serverUsn};
+    return {...clone(m._raw||{}),...env.ACX.modelToLegacy(m),usn:serverUsn};
+  }
+  function sendableDeck(d,serverUsn){
+    if(d._raw&&!isDirty(d,state.lastSyncMs||0))return {...clone(d._raw),usn:serverUsn};
+    return {...clone(d._raw||{}),...env.ACX.deckToLegacy(d),usn:serverUsn};
+  }
+  function sendableDconf(d,serverUsn){
+    if(d._raw&&!isDirty(d,state.lastSyncMs||0))return {...clone(d._raw),usn:serverUsn};
+    return {...clone(d._raw||{}),...env.ACX.dconfToLegacy(d.id,d.name,d.mod,d.c),usn:serverUsn};
+  }
+
+  async function incremental(col,meta,opts){
+    opts=opts||{};
+    const mergeFirst=!!opts.mergeFirst;
+    const lastSyncMs=mergeFirst?0:(state.lastSyncMs||0);
+    const serverUsn=meta.usn|0;
+    const work=env.cloneCol(col);
+    work.graves=work.graves||{}; work.gravesAck=work.gravesAck||{};
+    const dirtyNotes=[...work.notes.values()].filter(n=>mergeFirst||isDirty(n,lastSyncMs));
+    const dirtyCards=[...work.cards.values()].filter(c=>mergeFirst||isDirty(c,lastSyncMs));
+    const dirtyRev=work.revlog.filter(r=>mergeFirst||r.usn==null||r.usn===-1);
+    const hasDirty=dirtyNotes.length||dirtyCards.length||dirtyRev.length||
+      [...work.models.values()].some(m=>mergeFirst||isDirty(m,lastSyncMs))||
+      [...work.decks.values()].some(d=>!d.dyn&&(mergeFirst||isDirty(d,lastSyncMs)))||
+      [...work.dconf.values()].some(d=>mergeFirst||isDirty(d,lastSyncMs));
+    const lnewer=mergeFirst||(hasDirty&&(meta.mod||0)<=(state.mod||0));
+    let started=false;
+    try{
+      status('Comparando com o AnkiWeb…');
+      const graves=await syncCall('start',{minUsn:mergeFirst?0:(state.colUsn|0),lnewer:!!lnewer});
+      started=true;
+      const gDown=applyGravesTo(work,graves);
+      if(gDown)status('Exclusões do AnkiWeb aplicadas: '+gDown);
+      /* exclusões daqui, em lotes de 250 */
+      const pg=pendingGraves(work);
+      const graveQueue=[...pg.cards.map(id=>['cards',id]),...pg.notes.map(id=>['notes',id]),...pg.decks.map(id=>['decks',id])];
+      for(let i=0;i<graveQueue.length;i+=250){
+        checkCancel(report);
+        const chunk={cards:[],notes:[],decks:[]};
+        for(const [k,id] of graveQueue.slice(i,i+250))chunk[k].push(id);
+        await syncCall('applyGraves',{chunk});
+        status('Enviando exclusões… '+Math.min(i+250,graveQueue.length)+' de '+graveQueue.length);
+      }
+      /* modelos, baralhos, opções e ajustes */
+      const models=[...work.models.values()].filter(m=>mergeFirst||isDirty(m,lastSyncMs)).map(m=>sendableModel(m,serverUsn));
+      const decks=[...work.decks.values()].filter(d=>!d.dyn&&(mergeFirst||isDirty(d,lastSyncMs))).map(d=>sendableDeck(d,serverUsn));
+      const dconfs=[...work.dconf.values()].filter(d=>mergeFirst||isDirty(d,lastSyncMs)).map(d=>sendableDconf(d,serverUsn));
+      const changes={models,decks:[decks,dconfs],tags:[],crt:work.crt};
+      if(lnewer)changes.conf=legacyConf(work);
+      status('Enviando baralhos e tipos de nota…');
+      const serverChanges=await syncCall('applyChanges',{changes});
+      mergeChanges(work,serverChanges,serverUsn,lastSyncMs);
+      /* baixar notas/cartões/revisões em pedaços */
+      const revIds=new Set(work.revlog.map(r=>r.id));
+      let downNotes=0,downCards=0,downRev=0,guard=0; const downNoteIds=new Set(),downCardIds=new Set();
+      for(;;){
+        checkCancel(report);
+        if(++guard>100000)throw new Error('o AnkiWeb mandou pedaços demais');
+        const chunk=await syncCall('chunk',{});
+        for(const r of (chunk&&chunk.notes)||[]){
+          const cur=work.notes.get(r[0]);
+          if(cur&&(mergeFirst||isDirty(cur,lastSyncMs))&&(cur.mod|0)>(r[3]|0))continue; /* o daqui é mais novo: sobe depois */
+          if(work.graves['n'+r[0]]&&!cur)continue;
+          work.notes.set(r[0],noteFromRow(r)); downNotes++; downNoteIds.add(r[0]);
+        }
+        for(const r of (chunk&&chunk.cards)||[]){
+          const cur=work.cards.get(r[0]);
+          if(cur&&(mergeFirst||isDirty(cur,lastSyncMs))&&(cur.mod|0)>(r[4]|0))continue;
+          if(work.graves['c'+r[0]]&&!cur)continue;
+          work.cards.set(r[0],cardFromRow(r)); downCards++; downCardIds.add(r[0]);
+        }
+        for(const r of (chunk&&chunk.revlog)||[]){
+          if(revIds.has(r[0]))continue;
+          revIds.add(r[0]); work.revlog.push(revFromRow(r)); downRev++;
+        }
+        if(downNotes+downCards)status('Baixando do AnkiWeb… '+downNotes.toLocaleString('pt-BR')+' notas, '+downCards.toLocaleString('pt-BR')+' cartões');
+        if(!chunk||chunk.done)break;
+      }
+      work.revlog.sort((a,b)=>a.id-b.id);
+      /* subir notas/cartões/revisões pendentes, lotes de 250 */
+      /* recalcula depois de baixar: o que o servidor tinha mais novo já entrou e não volta */
+      const upNotesList=[...work.notes.values()].filter(n=>mergeFirst?(dirtyNotes.some(d=>d.id===n.id)&&!downNoteIds.has(n.id)):isDirty(n,lastSyncMs));
+      const upCardsList=[...work.cards.values()].filter(c=>work.notes.has(c.nid)&&(mergeFirst?(dirtyCards.some(d=>d.id===c.id)&&!downCardIds.has(c.id)):isDirty(c,lastSyncMs)));
+      const upRevList=work.revlog.filter(r=>mergeFirst?dirtyRev.some(d=>d.id===r.id&&r.usn!==serverUsn):(r.usn==null||r.usn===-1));
+      const upQueue=[
+        ...upNotesList.map(n=>['notes',noteRow(env,work,n,serverUsn),n]),
+        ...upCardsList.map(c=>['cards',cardRow(c,serverUsn),c]),
+        ...upRevList.map(r=>['revlog',revRow(r,serverUsn),r]),
+      ];
+      let upNotes=0,upCards=0,upRev=0;
+      const batches=[];
+      for(let i=0;i<upQueue.length;i+=250)batches.push(upQueue.slice(i,i+250));
+      if(!batches.length)batches.push([]);
+      for(let bi=0;bi<batches.length;bi++){
+        checkCancel(report);
+        const chunk={done:bi===batches.length-1,revlog:[],cards:[],notes:[]};
+        for(const [k,row] of batches[bi])chunk[k].push(row);
+        await syncCall('applyChunk',{chunk});
+        for(const [k,,obj] of batches[bi]){
+          obj.usn=serverUsn;
+          const cur=k==='notes'?work.notes.get(obj.id):k==='cards'?work.cards.get(obj.id):obj;
+          if(cur)cur.usn=serverUsn;
+          if(k==='notes')upNotes++; else if(k==='cards')upCards++; else upRev++;
+        }
+        if(upQueue.length)status('Enviando para o AnkiWeb… '+Math.min((bi+1)*250,upQueue.length).toLocaleString('pt-BR')+' de '+upQueue.length.toLocaleString('pt-BR'));
+      }
+      /* conferir contagens */
+      const client=[[0,0,0],work.cards.size,work.notes.size,work.revlog.length,
+        Object.keys(work.graves||{}).length,work.models.size,work.decks.size,work.dconf.size];
+      status('Conferindo as contagens…');
+      const sanity=await syncCall('sanityCheck2',{client});
+      if(!sanity||sanity.status!=='ok')throw new AWSanity();
+      const fin=await syncCall('finish',{});
+      const newMod=typeof fin==='number'?fin:(fin&&fin.mod)||nowMs();
+      /* marcar o que foi enviado como sincronizado */
+      for(const m of work.models.values())if(mergeFirst||isDirty(m,lastSyncMs))m.usn=serverUsn;
+      for(const d of work.decks.values())if(!d.dyn&&(mergeFirst||isDirty(d,lastSyncMs)))d.usn=serverUsn;
+      for(const d of work.dconf.values())if(mergeFirst||isDirty(d,lastSyncMs))d.usn=serverUsn;
+      for(const k of Object.keys(work.graves))work.gravesAck[k]=true;
+      work.scm=meta.scm; work.mod=newMod; work.ls=newMod; work.usn=serverUsn+1;
+      await env.saveCol(work);
+      state.colUsn=serverUsn+1; state.scm=meta.scm; state.mod=newMod; state.ls=newMod;
+      state.lastSyncMs=Math.max(nowMs(),...[...work.notes.values(),...work.cards.values()].map(o=>o._t||0));
+      state.everSynced=true;
+      await saveState();
+      report.mode=mergeFirst?'mescla':'incremental';
+      report.upNotes+=upNotes; report.upCards+=upCards; report.upRev+=upRev;
+      report.downNotes+=downNotes; report.downCards+=downCards; report.downRev+=downRev;
+      return work;
+    }catch(e){
+      if(started){ try{ await syncCall('abort',{}) }catch(x){} }
+      throw e;
+    }
+  }
+
+  async function fullDownload(meta){
+    status('Baixando a coleção inteira do AnkiWeb…');
+    const bytes=await syncCall('download',{},{rawResponse:true});
+    if(!bytes||bytes.length<100)throw new Error('o AnkiWeb mandou uma coleção vazia ou inválida');
+    const col=await env.readDb(bytes);
+    if(!col)throw new Error('não consegui ler a coleção baixada do AnkiWeb');
+    col.graves=col.graves||{}; col.gravesAck=col.gravesAck||{};
+    for(const k of Object.keys(col.graves))col.gravesAck[k]=true;
+    for(const n of col.notes.values()){ n._t=0; if(n.usn==null)n.usn=meta.usn|0 }
+    for(const c of col.cards.values())c._t=0;
+    for(const m of col.models.values()){ m._t=0; if(m.usn==null)m.usn=meta.usn|0 }
+    for(const d of col.decks.values()){ d._t=0; if(d.usn==null)d.usn=meta.usn|0 }
+    for(const d of col.dconf.values()){ d._t=0; if(d.usn==null)d.usn=meta.usn|0 }
+    col.scm=meta.scm; col.mod=meta.mod; col.ls=meta.mod; col.usn=meta.usn|0;
+    await env.saveCol(col);
+    state.colUsn=meta.usn|0; state.scm=meta.scm; state.mod=meta.mod; state.ls=meta.mod;
+    state.lastSyncMs=nowMs(); state.everSynced=true;
+    await saveState();
+    report.mode='download completo';
+    report.downNotes+=col.notes.size; report.downCards+=col.cards.size;
+    return col;
+  }
+
+  async function fullUpload(col,meta){
+    status('Enviando a coleção inteira para o AnkiWeb…');
+    const work=env.cloneCol(col);
+    const now=nowMs();
+    const colUsn=((state.colUsn|0)||0)+1;
+    const bytes=await env.buildDb(work,{colUsn,ls:now,scm:now,rowUsn:0,now,conf:legacyConf(work)});
+    if(bytes.length>100*1024*1024)throw new Error('a coleção passou de 100 MB, o limite do AnkiWeb');
+    const res=await syncCall('upload',bytes,{rawBytes:true,rawResponse:true});
+    const txt=TD2.decode(res||new Uint8Array(0)).trim();
+    if(txt&&txt!=='OK'&&!/^ok$/i.test(txt))throw new Error('o AnkiWeb recusou o envio completo: '+txt.slice(0,200));
+    for(const n of work.notes.values())n.usn=colUsn;
+    for(const c of work.cards.values())c.usn=colUsn;
+    for(const r of work.revlog)r.usn=colUsn;
+    for(const m of work.models.values())m.usn=colUsn;
+    for(const d of work.decks.values())d.usn=colUsn;
+    for(const d of work.dconf.values())d.usn=colUsn;
+    work.graves={}; work.gravesAck={};
+    work.scm=now; work.mod=now; work.ls=now; work.usn=colUsn;
+    await env.saveCol(work);
+    state.colUsn=colUsn; state.scm=now; state.mod=now; state.ls=now;
+    state.lastSyncMs=nowMs(); state.everSynced=true;
+    await saveState();
+    report.mode='upload completo';
+    report.upNotes+=work.notes.size; report.upCards+=work.cards.size;
+    return work;
+  }
+
+  /* ---------------- mídia ---------------- */
+  async function mediaSync(col){
+    const M=env.media;
+    if(!M)return;
+    status('Conferindo as mídias…');
+    const begin=await mediaCall('begin',{v:CLIENT});
+    const serverUsn=(begin&&begin.usn)|0;
+    state.mediaReg=state.mediaReg||{};
+    const reg=state.mediaReg;
+    const wanted=new Set(await M.wanted(col));
+    const localNames=new Set(await M.list());
+    const shaCache=new Map(), sizeCache=new Map();
+    async function localInfo(name){
+      if(sizeCache.has(name))return sizeCache.get(name);
+      let info=null;
+      if(localNames.has(name)){
+        const sz=M.size?await M.size(name):null;
+        info={size:sz};
+      }
+      sizeCache.set(name,info); return info;
+    }
+    async function localSha(name){
+      if(shaCache.has(name))return shaCache.get(name);
+      const info=await localInfo(name);
+      let sha=null;
+      if(info){
+        if(reg[name]&&info.size!=null&&reg[name].size===info.size)sha=reg[name].sha1;
+        else{
+          const bytes=await M.get(name);
+          if(bytes){ sha=env.sha1?await env.sha1(bytes):sha1Bytes(bytes); info.size=bytes.length }
+        }
+      }
+      shaCache.set(name,sha); return sha;
+    }
+    const t0=nowMs(); let doneFiles=0;
+    const rate=()=>{ const s=(nowMs()-t0)/1000; return s>2&&doneFiles?' · '+Math.round(doneFiles/s*60)+' arquivos/min':'' };
+    /* baixar mudanças do servidor */
+    let lastUsn=state.mediaUsn|0; if(lastUsn>serverUsn)lastUsn=0;
+    if(lastUsn<serverUsn){
+      for(;;){
+        checkCancel(report);
+        const entries=await mediaCall('mediaChanges',{lastUsn});
+        if(!entries||!entries.length)break;
+        const toDownload=new Map(); let batchMax=lastUsn, failed=false;
+        for(const [name,usn,sha] of entries){
+          batchMax=Math.max(batchMax,usn|0);
+          if(sha===''){
+            const info=await localInfo(name);
+            if(info){
+              const lsha=await localSha(name);
+              if(reg[name]&&lsha===reg[name].sha1){
+                await M.del(name); localNames.delete(name); sizeCache.delete(name); shaCache.delete(name);
+                delete reg[name]; report.delMedia++;
+              } /* sujo aqui: mantém e sobe depois */
+              else if(!reg[name]){ /* arquivo local sem registro: mantém */ }
+              else { /* mudou aqui depois do registro: mantém */ }
+            }else delete reg[name];
+            continue;
+          }
+          const info=await localInfo(name);
+          if(info){
+            const lsha=await localSha(name);
+            if(lsha===sha){ reg[name]={sha1:sha,size:info.size}; continue }
+            if(reg[name]&&lsha&&lsha!==reg[name].sha1&&sha!==reg[name].sha1){
+              report.mediaConflicts++; continue; /* mudou dos dois lados: o daqui sobe depois */
+            }
+          }
+          toDownload.set(name,sha);
+        }
+        let queue=[...toDownload.keys()];
+        const totalDown=queue.length; let gotDown=0;
+        while(queue.length){
+          checkCancel(report);
+          const batch=queue.slice(0,25);
+          const zipBytes=await mediaCall('downloadFiles',{files:batch},{rawResponse:true});
+          const files=await zipRead(zipBytes,env.inflateRaw);
+          let meta={};
+          if(files.has('_meta')){ try{ meta=JSON.parse(TD2.decode(files.get('_meta'))) }catch(e){} }
+          const got=new Set();
+          for(const [idx,name] of Object.entries(meta)){
+            const data=files.get(String(idx));
+            if(!data)continue;
+            await M.put(name,data);
+            localNames.add(name); sizeCache.set(name,{size:data.length});
+            const sha=toDownload.get(name)||(env.sha1?await env.sha1(data):sha1Bytes(data));
+            reg[name]={sha1:sha,size:data.length};
+            shaCache.set(name,sha);
+            got.add(name); gotDown++; doneFiles++; report.downMedia++; report.downMediaBytes+=data.length;
+          }
+          if(!got.size){ failed=true; break }
+          queue=queue.filter(n=>!got.has(n));
+          status('Baixando mídias do AnkiWeb… '+gotDown.toLocaleString('pt-BR')+' de '+totalDown.toLocaleString('pt-BR')+rate());
+        }
+        if(failed){
+          await saveState();
+          throw new Error('algumas mídias não vieram do AnkiWeb; sincronize de novo para continuar de onde parou');
+        }
+        lastUsn=batchMax; state.mediaUsn=lastUsn;
+        await saveState();
+        if(entries.length<1)break;
+      }
+    }
+    /* arquivos que as notas pedem e não estão aqui nem vieram: pedir direto */
+    {
+      const missing=[];
+      for(const name of wanted)if(!localNames.has(name)&&!reg[name])missing.push(name);
+      let queue=missing.slice(); const total=queue.length; let gotN=0;
+      while(queue.length){
+        checkCancel(report);
+        const batch=queue.slice(0,25);
+        let zipBytes;
+        try{ zipBytes=await mediaCall('downloadFiles',{files:batch},{rawResponse:true}) }
+        catch(e){ break }
+        const files=await zipRead(zipBytes,env.inflateRaw);
+        let meta={}; if(files.has('_meta')){ try{ meta=JSON.parse(TD2.decode(files.get('_meta'))) }catch(e){} }
+        const got=new Set();
+        for(const [idx,name] of Object.entries(meta)){
+          const data=files.get(String(idx)); if(!data)continue;
+          await M.put(name,data); localNames.add(name); sizeCache.set(name,{size:data.length});
+          const sha=env.sha1?await env.sha1(data):sha1Bytes(data);
+          reg[name]={sha1:sha,size:data.length}; shaCache.set(name,sha);
+          got.add(name); gotN++; doneFiles++; report.downMedia++; report.downMediaBytes+=data.length;
+        }
+        if(!got.size)break; /* o servidor não tem: fica faltando, sem travar */
+        queue=queue.filter(n=>!got.has(n));
+        status('Baixando mídias que faltavam… '+gotN.toLocaleString('pt-BR')+' de '+total.toLocaleString('pt-BR')+rate());
+      }
+      if(gotN)await saveState();
+    }
+    /* subir o que mudou aqui; exclusão só de arquivo conhecido que sumiu daqui */
+    const upQueue=[]; let scanned=0;
+    const candidates=new Set([...wanted,...Object.keys(reg)]);
+    for(const name of candidates){
+      checkCancel(report);
+      scanned++;
+      if(scanned%500===0)status('Conferindo as mídias daqui… '+scanned.toLocaleString('pt-BR')+' de '+candidates.size.toLocaleString('pt-BR'));
+      const info=await localInfo(name);
+      if(!info){
+        if(reg[name]&&!wanted.has(name))upQueue.push({name,del:true});
+        continue;
+      }
+      if(!wanted.has(name)&&!reg[name])continue; /* órfão desconhecido: não sobe */
+      const sha=await localSha(name);
+      if(!sha)continue;
+      if(reg[name]&&reg[name].sha1===sha)continue;
+      upQueue.push({name,sha,size:info.size});
+    }
+    let sent=0;
+    while(sent<upQueue.length){
+      checkCancel(report);
+      const batch=[]; let bytesSum=0;
+      while(sent+batch.length<upQueue.length&&batch.length<25){
+        const item=upQueue[sent+batch.length];
+        const sz=item.del?0:(item.size||0);
+        if(batch.length&&bytesSum+sz>2.5*1024*1024)break;
+        batch.push(item); bytesSum+=sz;
+      }
+      const entries=[], metaArr=[];
+      for(let i=0;i<batch.length;i++){
+        const item=batch[i];
+        if(item.del){ metaArr.push([item.name,null]); continue }
+        const data=await M.get(item.name);
+        if(!data){ item.missing=true; metaArr.push([item.name,null]); continue }
+        entries.push({name:String(entries.length),data});
+        metaArr.push([item.name,String(entries.length-1)]);
+        item.bytes=data.length;
+      }
+      entries.push({name:'_meta',data:TE2.encode(JSON.stringify(metaArr))});
+      const zip=zipStore(entries);
+      const res=await mediaCall('uploadChanges',zip,{rawBytes:true});
+      const processed=Array.isArray(res)?res[0]|0:batch.length;
+      const newUsn=Array.isArray(res)?res[1]|0:state.mediaUsn;
+      if(processed<=0)throw new Error('o AnkiWeb não aceitou o lote de mídias; sincronize de novo para continuar');
+      for(let i=0;i<Math.min(processed,batch.length);i++){
+        const item=batch[i];
+        if(item.del||item.missing){ if(item.del){ delete reg[item.name]; report.delMedia++ } }
+        else{ reg[item.name]={sha1:item.sha,size:item.bytes||item.size}; report.upMedia++; report.upMediaBytes+=item.bytes||0 }
+        doneFiles++;
+      }
+      sent+=processed;
+      if(newUsn)state.mediaUsn=Math.max(state.mediaUsn|0,newUsn);
+      await saveState();
+      status('Enviando mídias para o AnkiWeb… '+sent.toLocaleString('pt-BR')+' de '+upQueue.length.toLocaleString('pt-BR')+rate());
+    }
+    /* conferência final de contagem */
+    try{
+      const sanity=await mediaCall('mediaSanity',{local:Object.keys(reg).length});
+      if(sanity!=='OK')report.mediaSanity=String(sanity);
+    }catch(e){ report.mediaSanity='não conferiu ('+String(e&&e.message||e).slice(0,60)+')' }
+    state.mediaUsn=Math.max(state.mediaUsn|0,serverUsn,state.mediaUsn|0);
+    await saveState();
+  }
+
+  async function sync(creds){
+    creds=creds||{};
+    report={mode:'',upNotes:0,upCards:0,upRev:0,downNotes:0,downCards:0,downRev:0,
+      upMedia:0,downMedia:0,delMedia:0,upMediaBytes:0,downMediaBytes:0,mediaConflicts:0,
+      bytesUp:0,bytesDown:0,t0:nowMs()};
+    session=Math.floor(Math.random()*0xFFFFFFFF).toString(16).padStart(8,'0');
+    state=(await env.getState())||{};
+    state.endpoint=state.endpoint||DEF_ENDPOINT;
+    state.mediaReg=state.mediaReg||{};
+    /* login, se preciso (a senha só vive nesta chamada) */
+    if(!state.hkey){
+      const email=String(creds.email||'').trim(), pass=String(creds.password||'');
+      if(!email||!pass)throw new Error('entre com o e-mail e a senha do AnkiWeb');
+      status('Entrando no AnkiWeb…');
+      const r=await syncCall('hostKey',{u:email,p:pass});
+      if(!r||!r.key)throw new Error('o AnkiWeb não devolveu a chave de acesso');
+      if(state.email&&state.email.toLowerCase()!==email.toLowerCase()){
+        /* outra conta: o estado da conta antiga não vale */
+        state={endpoint:state.endpoint,mediaReg:{}};
+      }
+      state.hkey=r.key; state.email=email;
+      await saveState();
+    }
+    status('Conferindo o AnkiWeb…');
+    const meta=await syncCall('meta',{v:11,cv:CLIENT});
+    if(!meta||meta.cont===false)throw new Error((meta&&meta.msg)||'o AnkiWeb pediu para não continuar agora');
+    let col=await env.loadCol();
+    const localHas=!!(col&&(col.cards.size||col.notes.size));
+    let work=col, didCollection=false;
+    const chooseFull=async(title,text)=>{
+      const v=await env.choose({title,text,options:[
+        {v:'merge',t:'Mesclar os dois (recomendado se é o mesmo baralho)',sub:'Junta o daqui com o do AnkiWeb; em conflito fica o mais novo'},
+        {v:'upload',t:'Manter o deste aparelho',sub:'Apaga o do AnkiWeb e sobe a coleção daqui inteira'},
+        {v:'download',t:'Manter o do AnkiWeb',sub:'Apaga a coleção daqui e baixa a de lá inteira'},
+        {v:null,t:'Cancelar'}]});
+      return v;
+    };
+    if(!state.everSynced){
+      if(col)await env.backupLocal();
+      if(meta.empty&&localHas){
+        const ok=await env.confirm('O AnkiWeb está vazio. Enviar a coleção deste aparelho inteira para lá?\n\nGuardei uma cópia de segurança da coleção daqui antes.');
+        if(!ok)return {...report,mode:'cancelado',ms:nowMs()-report.t0};
+        work=await fullUpload(col,meta); didCollection=true;
+      }else if(!localHas&&!meta.empty){
+        const ok=await env.confirm('Este aparelho está sem coleção e o AnkiWeb tem uma. Baixar a coleção do AnkiWeb para cá?');
+        if(!ok)return {...report,mode:'cancelado',ms:nowMs()-report.t0};
+        work=await fullDownload(meta); didCollection=true;
+      }else if(localHas&&!meta.empty){
+        const v=await chooseFull('Primeira sincronização com o AnkiWeb',
+          'Este aparelho tem '+col.cards.size.toLocaleString('pt-BR')+' cartões e o AnkiWeb também tem uma coleção. '+
+          'Guardei uma cópia de segurança da coleção daqui antes de qualquer coisa. O que você quer fazer?');
+        if(!v)return {...report,mode:'cancelado',ms:nowMs()-report.t0};
+        if(v==='upload'){ work=await fullUpload(col,meta); didCollection=true }
+        else if(v==='download'){ work=await fullDownload(meta); didCollection=true }
+        else{
+          try{ work=await incremental(col,meta,{mergeFirst:true}); didCollection=true }
+          catch(e){
+            if(!e.awSanity)throw e;
+            const v2=await env.choose({title:'A mescla não fechou',
+              text:'A conferência de contagens não bateu, então desfiz a mescla e nada mudou aqui. Escolha qual coleção manter inteira:',
+              options:[
+                {v:'upload',t:'Manter o deste aparelho',sub:'Apaga o do AnkiWeb e sobe a coleção daqui inteira'},
+                {v:'download',t:'Manter o do AnkiWeb',sub:'Apaga a coleção daqui e baixa a de lá inteira'},
+                {v:null,t:'Cancelar'}]});
+            if(!v2)return {...report,mode:'cancelado',ms:nowMs()-report.t0};
+            /* meta pode ter mudado com a tentativa: confere de novo */
+            const meta2=await syncCall('meta',{v:11,cv:CLIENT});
+            if(!meta2||meta2.cont===false)throw new Error((meta2&&meta2.msg)||'o AnkiWeb pediu para não continuar agora');
+            work=v2==='upload'?await fullUpload(col,meta2):await fullDownload(meta2);
+            didCollection=true;
+          }
+        }
+      }else{
+        /* os dois vazios */
+        if(!col)work=await env.createEmpty();
+        state.colUsn=meta.usn|0; state.scm=meta.scm; state.mod=meta.mod; state.ls=meta.mod;
+        state.lastSyncMs=nowMs(); state.everSynced=true;
+        await saveState();
+        report.mode='em dia';
+      }
+    }else if(meta.scm!==state.scm){
+      if(col)await env.backupLocal();
+      const v=await env.choose({title:'A coleção mudou de formato',
+        text:'O AnkiWeb e este aparelho estão com versões incompatíveis da coleção (isso acontece ao restaurar um backup ou trocar de conta). '+
+          'Guardei uma cópia de segurança da coleção daqui. Qual coleção manter inteira?',
+        options:[
+          {v:'upload',t:'Manter o deste aparelho',sub:'Apaga o do AnkiWeb e sobe a coleção daqui inteira'},
+          {v:'download',t:'Manter o do AnkiWeb',sub:'Apaga a coleção daqui e baixa a de lá inteira'},
+          {v:null,t:'Cancelar'}]});
+      if(!v)return {...report,mode:'cancelado',ms:nowMs()-report.t0};
+      work=v==='upload'?await fullUpload(col||await env.createEmpty(),meta):await fullDownload(meta);
+      didCollection=true;
+    }else{
+      const lastSyncMs=state.lastSyncMs||0;
+      const localDirty=!!col&&(
+        [...col.notes.values()].some(n=>isDirty(n,lastSyncMs))||
+        [...col.cards.values()].some(c=>isDirty(c,lastSyncMs))||
+        col.revlog.some(r=>r.usn==null||r.usn===-1)||
+        [...col.models.values()].some(m=>isDirty(m,lastSyncMs))||
+        [...col.decks.values()].some(d=>!d.dyn&&isDirty(d,lastSyncMs))||
+        [...col.dconf.values()].some(d=>isDirty(d,lastSyncMs))||
+        Object.keys(pendingGraves(col)).some(k=>pendingGraves(col)[k].length));
+      if(meta.mod===state.mod&&!localDirty){
+        report.mode='em dia';
+      }else{
+        if(!col)work=await env.createEmpty(),col=work;
+        work=await incremental(col,meta,{});
+        didCollection=true;
+      }
+    }
+    if(!work)work=await env.loadCol();
+    if(work)await mediaSync(work);
+    state.lastSyncMs=Math.max(state.lastSyncMs||0,nowMs());
+    await saveState();
+    return {...report,ms:nowMs()-report.t0};
+  }
+  return {sync};
+}
+return {createClient,zstdRaw,sha1Bytes,sha1Text,zipStore,zipRead,b64enc,b64dec,noteRow,cardRow,isDirty,CLIENT,DEF_ENDPOINT};
+})();
+/*AW-PURE-END*/
+
+
+/* ---------- AnkiWeb: ligação com o app (transporte nativo, estado, telas) ---------- */
+const AW={busy:false,cancel:false};
+async function awGetState(){
+  try{ await idb(); if(store.ok){ const s=await tx('kv','readonly',st=>st.get('aw-state')); if(s)return s } }catch(e){}
+  return lsGet('mf-aw-state',null);
+}
+async function awSetState(s){
+  try{ await idb(); if(store.ok){ await tx('kv','readwrite',st=>st.put(s,'aw-state')); return } }catch(e){}
+  lsSet('mf-aw-state',s);
+}
+async function awHttp(req){
+  const P=FILESP();
+  if(!P||typeof P.ankiHttp!=='function')throw new Error('atualize o app (APK novo) para sincronizar com o AnkiWeb');
+  const r=await P.ankiHttp({url:req.url,method:req.method||'POST',headers:req.headers||{},
+    body:req.body?AWX.b64enc(req.body):''});
+  return {status:r.status,headers:r.headers||{},body:AWX.b64dec(r.body||''),finalUrl:r.finalUrl||req.url};
+}
+function awCloneCol(col){ return anUnpack(JSON.parse(JSON.stringify(anPack(col)))) }
+async function awSaveCol(col){
+  await AKN.saveQ; await anSaveBase(col); anIndex(col);
+  AKN.col=col; AKN.sess=null; AKN.undo=[];
+  if(!col.decks.has(AKN.did))AKN.did=anFirstDeck(col);
+  lsSet('mf-an-deck',AKN.did); AKN.ready=true;
+  anCountsDirty(); anEmit('load');
+  try{ anWords() }catch(e){}
+  try{ refreshWords(); rerenderSub(); updateStats() }catch(e){}
+}
+async function awBackupLocal(){
+  if(!AKN.col)return;
+  await AKN.saveQ;
+  const pk=anPack(AKN.col);
+  await anIdb(['base'],'readwrite',b=>{ b.put(pk,'aw-backup') });
+  lsSet('mf-aw-backup-at',Date.now());
+  awStatus('Cópia de segurança da coleção guardada neste aparelho.');
+}
+async function awRestoreBackup(){
+  const pk=await anGet('base','aw-backup').catch(()=>null);
+  if(!pk){ toast('Não há cópia de segurança pré-AnkiWeb aqui'); return }
+  const at=lsGet('mf-aw-backup-at',0);
+  const ok=await awConfirm('Restaurar a cópia de segurança de antes da sincronização com o AnkiWeb'+
+    (at?' ('+new Date(at).toLocaleString('pt-BR')+')':'')+'?\n\nIsso substitui a coleção atual deste aparelho. '+
+    'A próxima sincronização vai tratar como primeira vez (mesclar ou manter um lado).');
+  if(!ok)return;
+  const col=anUnpack(pk);
+  await awSaveCol(col);
+  const st=(await awGetState())||{}; st.everSynced=false; await awSetState(st);
+  toast('Cópia restaurada: '+col.cards.size.toLocaleString('pt-BR')+' cartões',3500);
+  awUi();
+}
+function awStatus(m){ const e=$('#awRes'); if(e)e.textContent=m }
+function awConfirm(text){
+  if(typeof akDialog==='function')return akDialog({title:'AnkiWeb',text,buttons:[{t:'Cancelar',v:false},{t:'Continuar',v:true}]});
+  return Promise.resolve(confirm(text));
+}
+function awChoose(o){
+  if(typeof akDialog==='function')return akDialog({title:o.title,text:o.text,
+    list:o.options.map(x=>({t:x.t,sub:x.sub,v:x.v}))});
+  return Promise.resolve(null);
+}
+async function awSha1(bytes){
+  try{
+    if(crypto&&crypto.subtle){ const h=await crypto.subtle.digest('SHA-1',bytes);
+      return [...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,'0')).join('') }
+  }catch(e){}
+  return AWX.sha1Bytes(bytes);
+}
+async function awInflateRaw(u){
+  const ds=new DecompressionStream('deflate-raw');
+  const stream=new Blob([u]).stream().pipeThrough(ds);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+const awMedia={
+  async list(){
+    await idb(); if(!store.ok)return [];
+    const ks=await tx('kv','readonly',s=>s.getAllKeys(IDBKeyRange.bound('anm:','anm:￿')));
+    return (ks||[]).map(k=>String(k).slice(4));
+  },
+  async size(name){
+    const v=await anMediaGet(name); if(!v)return null;
+    return v.size!=null?v.size:v.length;
+  },
+  async get(name){
+    const v=await anMediaGet(name); if(!v)return null;
+    return v instanceof Blob?new Uint8Array(await v.arrayBuffer()):v;
+  },
+  async put(name,bytes){
+    const mime=anSniffMime(bytes,name);
+    await tx('kv','readwrite',s=>s.put({mime,blob:new Blob([bytes],{type:mime})},'anm:'+name));
+    const old=RVM.url.get(name); if(old){ try{ URL.revokeObjectURL(old) }catch(e){} RVM.url.delete(name) }
+    RVM.miss.delete(name);
+  },
+  async del(name){
+    await tx('kv','readwrite',s=>s.delete('anm:'+name));
+    const old=RVM.url.get(name); if(old){ try{ URL.revokeObjectURL(old) }catch(e){} RVM.url.delete(name) }
+  },
+  wanted(col){ return [...anMediaWanted([...col.notes.values()])] },
+};
+function awClient(){
+  return AWX.createClient({
+    ACX, fzstd:window.fzstd, inflateRaw:awInflateRaw, sha1:awSha1,
+    http:awHttp, getState:awGetState, setState:awSetState,
+    loadCol:async()=>{ await anLoad(); return AKN.col },
+    cloneCol:awCloneCol, saveCol:awSaveCol,
+    createEmpty:async()=>{ await anCreateEmpty(); return AKN.col },
+    backupLocal:awBackupLocal, confirm:awConfirm, choose:awChoose,
+    status:awStatus, isCancelled:()=>AW.cancel,
+    media:awMedia,
+    buildDb:async(col,o)=>{
+      const SQL=await getSQL();
+      return ACX.buildLegacyDb(SQL,{crt:col.crt,conf:o.conf,
+        decks:[...col.decks.values()].filter(d=>!d.dyn),
+        dconf:[...col.dconf.values()],models:[...col.models.values()],
+        notes:[...col.notes.values()],cards:[...col.cards.values()],revlog:col.revlog,
+        now:o.now,colUsn:o.colUsn,ls:o.ls,scm:o.scm,rowUsn:o.rowUsn});
+    },
+    readDb:async(bytes)=>{
+      const SQL=await getSQL();
+      const col=ACX.readCollection(SQL,bytes);
+      col.graves=col.graves||{}; col.gravesAck={};
+      if(!col.conf)col.conf={};
+      return col;
+    },
+  });
+}
+function awFmtBytes(n){
+  if(n<1024)return n+' B';
+  if(n<1024*1024)return Math.round(n/1024)+' KB';
+  return (n/1024/1024).toFixed(1).replace('.',',')+' MB';
+}
+function awReportText(r){
+  if(r.mode==='cancelado')return 'Sincronização cancelada; nada foi alterado.';
+  const parts=[];
+  if(r.mode==='em dia'&&!r.upMedia&&!r.downMedia)parts.push('Já estava tudo em dia com o AnkiWeb.');
+  else parts.push('Sincronizado com o AnkiWeb ('+r.mode+').');
+  if(r.upCards||r.upNotes)parts.push('Subiram '+r.upCards.toLocaleString('pt-BR')+' cartões e '+r.upNotes.toLocaleString('pt-BR')+' notas.');
+  if(r.downCards||r.downNotes)parts.push('Baixaram '+r.downCards.toLocaleString('pt-BR')+' cartões e '+r.downNotes.toLocaleString('pt-BR')+' notas.');
+  if(r.upMedia)parts.push('Mídias enviadas: '+r.upMedia.toLocaleString('pt-BR')+' ('+awFmtBytes(r.upMediaBytes)+').');
+  if(r.downMedia)parts.push('Mídias baixadas: '+r.downMedia.toLocaleString('pt-BR')+' ('+awFmtBytes(r.downMediaBytes)+').');
+  if(r.delMedia)parts.push('Mídias excluídas: '+r.delMedia.toLocaleString('pt-BR')+'.');
+  if(r.mediaConflicts)parts.push(r.mediaConflicts+' mídia(s) mudaram dos dois lados; ficou a deste aparelho.');
+  if(r.mediaSanity)parts.push('Conferência de mídias: '+r.mediaSanity+'.');
+  parts.push('Tráfego: '+awFmtBytes(r.bytesUp)+' enviados, '+awFmtBytes(r.bytesDown)+' recebidos, em '+
+    Math.max(1,Math.round(r.ms/1000))+' s.');
+  return parts.join(' ');
+}
+async function awSyncNow(){
+  if(AW.busy)return;
+  const emailEl=$('#awEmail'), passEl=$('#awPass');
+  const creds={email:emailEl?emailEl.value.trim():'',password:passEl?passEl.value:''};
+  if(passEl)passEl.value=''; /* a senha não fica na tela nem é guardada */
+  AW.busy=true; AW.cancel=false;
+  const btn=$('#awSync'), cancel=$('#awCancel');
+  if(btn)btn.disabled=true; if(cancel)cancel.hidden=false;
+  awStatus('Sincronizando com o AnkiWeb…');
+  try{
+    const r=await awClient().sync(creds);
+    awStatus(awReportText(r));
+    if(r.mode!=='cancelado')toast('AnkiWeb sincronizado');
+  }catch(e){
+    if(e&&e.awCancel)awStatus('Cancelado. O que já foi sincronizado ficou; toque de novo para continuar de onde parou.');
+    else awStatus('Não sincronizou: '+String(e&&e.message||e).slice(0,220));
+  }finally{
+    AW.busy=false;
+    if(btn)btn.disabled=false; if(cancel)cancel.hidden=true;
+    awUi();
+  }
+}
+async function awUi(){
+  const st=(await awGetState().catch(()=>null))||{};
+  const logged=!!st.hkey;
+  const login=$('#awLogin'), acct=$('#awAcct');
+  if(login)login.hidden=logged;
+  if(acct){
+    acct.hidden=!logged;
+    const who=$('#awWho');
+    if(who)who.textContent=logged?('Conta: '+(st.email||'')+
+      (st.lastSyncMs?' · última sincronização '+new Date(st.lastSyncMs).toLocaleString('pt-BR'):'')):'';
+  }
+  const rb=$('#awRestore');
+  if(rb)rb.hidden=!lsGet('mf-aw-backup-at',0);
+}
+async function awLogout(){
+  const st=(await awGetState())||{};
+  st.hkey=''; await awSetState(st);
+  awStatus('Você saiu do AnkiWeb neste aparelho. A coleção e as mídias continuam aqui.');
+  awUi();
+}
+(function awWire(){
+  const btn=$('#awSync'); if(!btn)return;
+  btn.onclick=awSyncNow;
+  const cancel=$('#awCancel'); if(cancel)cancel.onclick=()=>{ AW.cancel=true; awStatus('Cancelando depois da etapa atual…') };
+  const out=$('#awOut'); if(out)out.onclick=awLogout;
+  const rb=$('#awRestore'); if(rb)rb.onclick=()=>awRestoreBackup().catch(e=>toast(String(e&&e.message||e).slice(0,90)));
+  awUi();
+})();
+
 /* ---------- versão 2.0: começar do zero ---------- */
 const V2KEEP=new Set(['mf-prefs','mf-q','mf-models','mf-thinkno','mf-deck','mf-an-dev','mf-an-gprefs','mf-an-bcols','mf-an-addtags','mf-an-addmid','mf-vlck2','mf-vlcrep','mf-xaud2','mf-v2','mf-v2-at']);
 async function v2HasData(){

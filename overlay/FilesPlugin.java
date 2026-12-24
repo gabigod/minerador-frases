@@ -51,6 +51,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.Set;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Iterator;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -1522,5 +1525,100 @@ public class FilesPlugin extends Plugin {
         }
         r.put("type", type);
         call.resolve(r);
+    }
+
+    /**
+     * HTTP para a sincronizacao com o AnkiWeb: o WebView nao pode falar com o
+     * servidor (CORS e cabecalhos proprios), entao o Android faz a chamada.
+     * Nao segue redirecionamento sozinho: trata 301/302/307/308 na mao,
+     * preservando metodo, corpo e cabecalhos (o AnkiWeb usa 308 para mandar
+     * para o servidor certo da conta). Corpo vai e volta em base64.
+     * So aceita https em ankiweb.net ou subdominio dele.
+     */
+    @PluginMethod
+    public void ankiHttp(final PluginCall call) {
+        final String url0 = call.getString("url");
+        final String method0 = call.getString("method");
+        final String method = method0 == null ? "POST" : method0;
+        final String body64 = call.getString("body");
+        final JSObject headers = call.getObject("headers");
+        new Thread(() -> {
+            try {
+                if (url0 == null) throw new Exception("sem endereco");
+                byte[] body = body64 == null || body64.isEmpty()
+                        ? new byte[0] : Base64.decode(body64, Base64.DEFAULT);
+                String url = url0;
+                for (int hop = 0; hop <= 5; hop++) {
+                    URL u = new URL(url);
+                    String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.US);
+                    if (!"https".equals(u.getProtocol())
+                            || !(host.equals("ankiweb.net") || host.endsWith(".ankiweb.net"))) {
+                        throw new Exception("endereco nao permitido: " + host);
+                    }
+                    HttpURLConnection c = (HttpURLConnection) u.openConnection();
+                    c.setInstanceFollowRedirects(false);
+                    c.setConnectTimeout(30000);
+                    c.setReadTimeout(120000);
+                    c.setRequestMethod(method == null ? "POST" : method);
+                    c.setDoInput(true);
+                    if (headers != null) {
+                        Iterator<String> keys = headers.keys();
+                        while (keys.hasNext()) {
+                            String k = keys.next();
+                            String v = headers.optString(k, null);
+                            if (v != null) c.setRequestProperty(k, v);
+                        }
+                    }
+                    if (body.length > 0 || "POST".equals(method)) {
+                        c.setDoOutput(true);
+                        c.setFixedLengthStreamingMode(body.length);
+                        try (OutputStream os = c.getOutputStream()) {
+                            os.write(body);
+                        }
+                    }
+                    int status = c.getResponseCode();
+                    if ((status == 301 || status == 302 || status == 307 || status == 308) && hop < 5) {
+                        String loc = c.getHeaderField("Location");
+                        c.disconnect();
+                        if (loc == null || loc.isEmpty()) throw new Exception("redirecionamento sem destino");
+                        url = new URL(u, loc).toString();
+                        continue;
+                    }
+                    InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    if (in != null) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                            if (out.size() > 256 * 1024 * 1024) throw new Exception("resposta grande demais");
+                        }
+                        in.close();
+                    }
+                    JSObject hdrs = new JSObject();
+                    for (Map.Entry<String, java.util.List<String>> e : c.getHeaderFields().entrySet()) {
+                        if (e.getKey() == null || e.getValue() == null || e.getValue().isEmpty()) continue;
+                        StringBuilder v = new StringBuilder();
+                        for (String part : e.getValue()) {
+                            if (v.length() > 0) v.append(", ");
+                            v.append(part);
+                        }
+                        hdrs.put(e.getKey().toLowerCase(Locale.US), v.toString());
+                    }
+                    c.disconnect();
+                    JSObject r = new JSObject();
+                    r.put("status", status);
+                    r.put("headers", hdrs);
+                    r.put("body", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
+                    r.put("finalUrl", url);
+                    call.resolve(r);
+                    return;
+                }
+                throw new Exception("redirecionou demais");
+            } catch (Exception e) {
+                String m = e.getMessage();
+                call.reject(m == null ? String.valueOf(e) : m);
+            }
+        }).start();
     }
 }
