@@ -4340,7 +4340,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.24-1030'; let NATVER='';
+const APPVER='2026.12.24-1045'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -9024,6 +9024,64 @@ function driveManifestUnion(manifest,localReg){
   }
   return out;
 }
+
+/* registro local vinculado a pasta: prova de upload numa pasta nao vale em
+   outra. Formato v2: {folders:{uri:{nome:{size,hash,at}}},legacy:{...}}.
+   Registro antigo (plano, sem URI) vira legacy e so e adotado pela pasta
+   atual se a listagem dela confirmar presenca relevante dessas midias
+   (pasta nova/vazia, ou indice afirmando sem nenhuma midia listada, nao
+   adota: foi o caso da pasta ANKI com indice falso de 10.142). */
+function driveRegStore(raw){
+  if(raw&&typeof raw==='object'&&(raw.folders||raw.legacy))
+    return {folders:raw.folders||{},legacy:raw.legacy||{}};
+  return {folders:{},legacy:(raw&&typeof raw==='object')?raw:{}};
+}
+function driveListedMediaKeys(present){
+  const keys=new Set();
+  for(const f of (present?present.values():[])){
+    const n=f&&f.name||'';
+    if(/^minerador-media-/.test(n)&&n!==DRIVE_FILES.mediaManifest)keys.add(driveNameKey(n));
+  }
+  return keys;
+}
+function driveRegForFolder(store,uri,manifest,present){
+  store.folders=store.folders||{}; store.legacy=store.legacy||{};
+  if(uri&&store.folders[uri])return {reg:store.folders[uri],adopted:false,legacyN:Object.keys(store.legacy).length};
+  const legacy=store.legacy, legacyN=Object.keys(legacy).length;
+  if(uri&&legacyN){
+    const listed=driveListedMediaKeys(present);
+    let hits=0;
+    for(const name of Object.keys(legacy)){
+      if(listed.has(driveNameKey(DRIVE_FILES.media(name)))||listed.has(driveNameKey('minerador-media-'+name)))hits++;
+    }
+    const manifestHits=Object.keys(legacy).filter(n=>manifest&&manifest[n]).length;
+    /* adota se a listagem confirma: muitas midias listadas sao do registro
+       (ANKIDROID: 949 listadas, todas do registro) — indice sozinho sem
+       nenhuma midia listada nao confirma (ANKI: indice 10.142, 0 listadas) */
+    if(hits>=50&&hits>=listed.size*0.5){
+      store.folders[uri]=legacy; store.legacy={};
+      return {reg:store.folders[uri],adopted:true,hits,manifestHits,legacyN};
+    }
+  }
+  if(uri&&!store.folders[uri])store.folders[uri]={};
+  return {reg:uri?store.folders[uri]:{},adopted:false,legacyN};
+}
+/* indice lido da pasta so e confiavel se a listagem/registro desta pasta
+   confirmar parte dele; indice afirmando milhares com 0 midias listadas e
+   sem registro desta pasta e indice falso (gravado por engano) e nao pode
+   ser regravado afirmando midias ausentes */
+function driveManifestTrusted(manifest,present,folderReg){
+  const names=Object.keys(manifest||{});
+  if(!names.length)return true;
+  const regN=names.filter(n=>folderReg&&folderReg[n]).length;
+  if(regN>names.length*0.5)return true;
+  const listed=driveListedMediaKeys(present);
+  if(!listed.size)return false;
+  let hits=0;
+  for(const n of names){ const f=(manifest[n]&&manifest[n].file)||DRIVE_FILES.media(n);
+    if(listed.has(driveNameKey(f))||listed.has(driveNameKey('minerador-media-'+n)))hits++; }
+  return hits>=50&&hits>=listed.size*0.5;
+}
 /*DRIVE-PURE-END*/
 const DRV={busy:false,timer:null,lastErr:'',sent:0,recv:0};
 const driveFmtBytes=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(n<10240?1:0).replace('.',',')+' KB':(n/1048576).toFixed(n<10485760?1:0).replace('.',',')+' MB';
@@ -9101,15 +9159,24 @@ async function driveMediaSync(listing,report,manual,relisted){
     try{ manifest=JSON.parse(await driveReadText(DRIVE_FILES.mediaManifest))||{} }
     catch(e){ throw new Error('índice de mídias do Drive ilegível; nada foi enviado') }
   }
-  const localReg=await driveLocalRegLoad();
-  if(!names.has(DRIVE_FILES.mediaManifest)&&Object.keys(localReg).length>50){
+  const regStore=driveRegStore(await driveLocalRegLoad());
+  const folderUri=driveUri();
+  if(!names.has(DRIVE_FILES.mediaManifest)&&(Object.keys(regStore.legacy).length>50||Object.keys((regStore.folders[folderUri]||{})).length>50)){
     /* indice nao apareceu na listagem mas o registro local conhece muitas midias:
        tenta ler o indice direto antes de concluir que nada foi enviado */
     try{ manifest=JSON.parse(await driveReadText(DRIVE_FILES.mediaManifest))||{} }catch(e){ manifest={} }
   }
-  let localDirty=false,localTimer=null;
+  const regPick=driveRegForFolder(regStore,folderUri,manifest,present);
+  const localReg=regPick.reg;
+  const manifestTrusted=driveManifestTrusted(manifest,present,localReg);
+  if(!manifestTrusted){
+    report.push('o índice desta pasta afirmava '+Object.keys(manifest).length.toLocaleString('pt-BR')+' mídia(s), mas nenhuma foi confirmada nesta pasta: ignorei esse índice e vou subir as mídias de verdade para cá');
+    manifest={};
+  }
+  if(regPick.adopted)report.push('registro local antigo reconhecido como desta pasta ('+regPick.hits.toLocaleString('pt-BR')+' mídia(s) confirmada(s) na listagem)');
+  let localDirty=regPick.adopted,localTimer=null;
   const saveLocal=()=>{ if(!localDirty)return Promise.resolve(); localDirty=false;
-    return tx('kv','readwrite',st=>st.put(localReg,'drive-media-local')).catch(()=>{localDirty=true}); };
+    return tx('kv','readwrite',st=>st.put(regStore,'drive-media-local')).catch(()=>{localDirty=true}); };
   const markLocal=(name,size,hash)=>{ localReg[name]={size,hash,at:Date.now()}; localDirty=true;
     clearTimeout(localTimer); localTimer=setTimeout(saveLocal,1500); };
   DRV.flushLocal=()=>{ clearTimeout(localTimer); return saveLocal(); };
@@ -9142,7 +9209,7 @@ async function driveMediaSync(listing,report,manual,relisted){
      indice/registro ja conhece nunca acontece em silencio */
   const listedMedia=[...present.values()].filter(f=>/^minerador-media-/.test(f.name||'')&&f.name!==DRIVE_FILES.mediaManifest).length;
   const manifestN=Object.keys(manifest).length, localN=Object.keys(localReg).length;
-  const diag='pasta listou '+present.size.toLocaleString('pt-BR')+' arquivo(s) ('+listedMedia.toLocaleString('pt-BR')+' mídia(s)) · índice conhece '+manifestN.toLocaleString('pt-BR')+' · registro local '+localN.toLocaleString('pt-BR');
+  const diag='pasta listou '+present.size.toLocaleString('pt-BR')+' arquivo(s) ('+listedMedia.toLocaleString('pt-BR')+' mídia(s)) · índice conhece '+manifestN.toLocaleString('pt-BR')+' · registro desta pasta '+localN.toLocaleString('pt-BR')+(regPick.legacyN&&!regPick.adopted?' · registro de outra pasta '+regPick.legacyN.toLocaleString('pt-BR')+' (não conta aqui)':'');
   const knownOf=q=>{ const e=manifest[q.name],r=localReg[q.name];
     return (e&&e.size===q.size)||(r&&r.size===q.size) };
   let knownQueue=queue.filter(knownOf).length;
@@ -9170,7 +9237,7 @@ async function driveMediaSync(listing,report,manual,relisted){
   report.push(diag+' · '+already.toLocaleString('pt-BR')+' já estavam · faltam '+queue.length.toLocaleString('pt-BR'));
   if(driveMediaGate(knownQueue,knownTotal)){
     report.push('PAREI sem reenviar: '+knownQueue.toLocaleString('pt-BR')+' mídia(s) que o índice/registro já conhece não apareceram na listagem da pasta ('+diag+'). Isso é a listagem do Drive vindo parcial, não arquivo faltando. Abra o app do Drive, espere a pasta escolhida carregar inteira e toque em Enviar agora de novo. Se continuar, me mande esses números.');
-    try{ await driveWriteText(DRIVE_FILES.mediaManifest,JSON.stringify(driveManifestUnion(manifest,localReg))) }catch(e){}
+    /* nao grava indice ao parar: ele so pode afirmar o confirmado nesta pasta */
     driveStatus('Não reenviei nada: a listagem da pasta veio parcial. '+diag+' · já estavam '+already.toLocaleString('pt-BR')+' · faltariam '+queue.length.toLocaleString('pt-BR')+'. Abra o Drive, espere a pasta carregar e toque em Enviar agora.');
     return {up:0,down:0,big,deferred:queue.length,already,rebuilt,blocked:knownQueue};
   }
@@ -9179,10 +9246,11 @@ async function driveMediaSync(listing,report,manual,relisted){
     deferred=queue.length;
     report.push(queue.length+' mídia(s) ('+driveFmtBytes(totalBytes)+') esperando Wi-Fi');
   }else if(queue.length){
-    if(totalBytes>50*1024*1024&&!lsGet('mf-drive-media-ok',0)){
-      const go=confirm('Primeira subida de mídias para o Drive: '+queue.length+' arquivos, '+driveFmtBytes(totalBytes)+' no total.\n\nIsso sobe uma única vez; depois só mídia nova. Continuar agora?'+(driveWifiOnly()?'':'\n\nDica: ligue "mídia só no Wi-Fi" para não gastar dados móveis.'));
+    const okKey='mf-drive-media-ok-'+driveHash(folderUri||'');
+    if(totalBytes>50*1024*1024&&!lsGet(okKey,0)){
+      const go=confirm('Primeira subida de mídias para ESTA pasta ('+(lsGet('mf-drive-name','')||'pasta escolhida')+'): '+queue.length+' arquivos, '+driveFmtBytes(totalBytes)+' no total.\n\nRegistro de outra pasta não conta aqui: nesta pasta a subida é completa. Depois, só mídia nova. Continuar agora?'+(driveWifiOnly()?'':'\n\nDica: ligue "mídia só no Wi-Fi" para não gastar dados móveis.'));
       if(!go){ deferred=queue.length; report.push('subida de mídias adiada por você ('+driveFmtBytes(totalBytes)+')'); }
-      else lsSet('mf-drive-media-ok',1);
+      else lsSet(okKey,1);
     }
     if(!deferred){
       let sinceFlush=0,bytesSinceFlush=0,doneBytes=0,flushChain=Promise.resolve();
@@ -9229,6 +9297,7 @@ async function driveMediaSync(listing,report,manual,relisted){
   manifest=driveManifestUnion(manifest,localReg);
   if(changed||Object.keys(manifest).length>manifestBefore)
     await driveWriteText(DRIVE_FILES.mediaManifest,JSON.stringify(manifest));
+  if(regPick.adopted)localDirty=true;
   await DRV.flushLocal();
   if(big)report.push(big+' mídia(s) acima de 64 MB ficaram de fora');
   return {up,down,big,deferred,already,rebuilt};
@@ -9335,9 +9404,13 @@ function driveInit(){
   pick.onclick=async()=>{
     try{
       const r=await safCall('safPickFolder',{});
+      const prevUri=driveUri(), prevName=lsGet('mf-drive-name','');
+      if(prevUri&&prevUri!==r.uri){ lsSet('mf-drive-prev-uri',prevUri); lsSet('mf-drive-prev-name',prevName); }
       lsSet('mf-drive-uri',r.uri); lsSet('mf-drive-name',r.name||'Pasta escolhida');
       lsSet('mf-drive-auto',1); lsSet('mf-drive-backup-hash',''); lsSet('mf-drive-ev-seq',0);
-      driveStatus('Pasta escolhida: '+(r.name||'')+'. Enviando a primeira vez…');
+      driveStatus(prevUri&&prevUri!==r.uri
+        ? 'Pasta trocada para '+(r.name||'')+': é uma pasta nova para o app, a primeira subida nela é completa (o registro da pasta anterior não conta aqui). Voltando para '+(prevName||'a pasta anterior')+', ele reconhece tudo sem reenviar.'
+        : 'Pasta escolhida: '+(r.name||'')+'. Enviando a primeira vez…');
       await driveSync(false,true);
     }catch(e){ driveStatus('Pasta não escolhida: '+String(e&&e.message||e).slice(0,120)) }
   };
