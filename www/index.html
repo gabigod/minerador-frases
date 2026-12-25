@@ -916,10 +916,14 @@ body.fs #seek::-webkit-slider-runnable-track{background:linear-gradient(90deg,#8
           <div class="row"><button class="btn" id="mfStripMedia">Remover áudios e imagens dos cartões</button><button class="btn pri" id="mfDayAudio">Gerar áudio dos cartões de hoje</button></div>
           <div class="note" id="mfMediaRes"></div>
           <h3>Revisões no meio do vídeo</h3>
-          <div class="note">Assistindo, a cada intervalo o vídeo pausa no fim da fala e mostra 5 cartões por cima, sem sair da tela. Ao responder o último — ou adiar — o vídeo volta sozinho, do ponto exato.</div>
+          <div class="note">Assistindo, a cada intervalo o vídeo pausa no fim da fala e mostra os cartões na mesma tela de revisão do Anki do app, sem sair da tela. Ao responder o último — ou adiar — o vídeo volta sozinho, do ponto exato.</div>
           <div class="row"><label class="note" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="mfVrOn"> ligado</label>
-          <select class="inp" id="mfVrMin" style="width:auto" aria-label="Intervalo em minutos"><option value="10">a cada 10 min</option><option value="15">a cada 15 min</option><option value="20">a cada 20 min</option></select>
-          <label class="note" style="display:flex;gap:6px;align-items:center;margin:0">teto do dia <input class="inp" id="mfVrCap" type="number" min="5" max="300" style="width:80px" aria-label="Teto de revisões por dia"></label></div>
+          <select class="inp" id="mfVrMin" style="width:auto" aria-label="Intervalo em minutos"><option value="5">a cada 5 min</option><option value="10">a cada 10 min</option><option value="15">a cada 15 min</option><option value="20">a cada 20 min</option><option value="30">a cada 30 min</option><option value="45">a cada 45 min</option><option value="60">a cada 60 min</option><option value="custom">outro tempo…</option></select>
+          <label class="note" style="display:flex;gap:6px;align-items:center;margin:0">min <input class="inp" id="mfVrMinCustom" type="number" min="1" max="240" style="width:70px" aria-label="Intervalo personalizado em minutos"></label></div>
+          <div class="row"><label class="note" style="display:flex;gap:6px;align-items:center;margin:0">cartões por parada
+          <select class="inp" id="mfVrPer" style="width:auto" aria-label="Cartões por parada"><option value="3">3</option><option value="5">5</option><option value="10">10</option><option value="15">15</option><option value="20">20</option><option value="custom">outra quantidade…</option></select></label>
+          <label class="note" style="display:flex;gap:6px;align-items:center;margin:0">qtd <input class="inp" id="mfVrPerCustom" type="number" min="1" max="50" style="width:70px" aria-label="Quantidade personalizada por parada"></label>
+          <label class="note" style="display:flex;gap:6px;align-items:center;margin:0">teto do dia <input class="inp" id="mfVrCap" type="number" min="1" max="500" style="width:80px" aria-label="Teto de revisões por dia"></label></div>
           <div class="note" id="mfVrRes"></div>
           <h3>Cofre de chaves (GitHub)</h3>
           <div class="note">Suas chaves da IA, o token do GitHub e os ajustes vão para o Gist <b>criptografados com a sua senha</b> (nunca em texto puro; a senha nunca sai do aparelho). No outro aparelho: cole o token uma vez acima, digite a mesma senha aqui e restaure — tudo volta automático. <b>Se esquecer a senha, o cofre não abre.</b></div>
@@ -4367,7 +4371,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.24-2158'; let NATVER='';
+const APPVER='2026.12.25-0130'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -4584,7 +4588,7 @@ function liveSay(k,m,lines){ return new Promise((res,rej)=>{
 }) }
 function hgSim(a,b){ a=(String(a).match(/[가-힣]/g)||[]).join(''); b=(String(b).match(/[가-힣]/g)||[]).join(''); if(!a||!b)return 0; const n=a.length, m=b.length; let p=Array.from({length:m+1},(_,j)=>j);
   for(let i=1;i<=n;i++){ const q=[i]; for(let j=1;j<=m;j++)q[j]=Math.min(p[j]+1,q[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1)); p=q } return 1-p[m]/Math.max(n,m) }
-function ttsTodo(){ const list=(RV.bg||[]).concat(RV.q||[],RV.cur?[RV.cur]:[]), seen=new Set(), out=[];
+function ttsTodo(){ const list=(RV.dayAll||RV.bg||[]).concat(RV.bg||[],RV.q||[],RV.cur?[RV.cur]:[]), seen=new Set(), out=[];
   const ok=id=>!TTS.have.has(id)&&((TTS.bad[id]||0)<2||(TTS.lbad[id]||0)<2);
   for(const c of list){ const id=c.noteId+'|'+c.ord; if(seen.has(id))continue; seen.add(id); const g=RVS[id];
     if(g&&!g.fail&&g.ko&&ok(id))out.push({id,ko:g.ko});
@@ -6791,17 +6795,18 @@ function rvDraw(c,F,targets,g){
   akRvFoot(c,F,targets,g,useNew,ORIG);
   b.scrollTop=0;
 }
-function rvNext(){ if(!RV.open)return; RV.cur=anNext(); if(RV.cur){ rvShow(); rvPrefetch(); return } return rvAnDone() }
+function rvNext(){ if(VR.active)return vrNextCard(); if(!RV.open)return; RV.cur=anNext(); if(RV.cur){ rvShow(); rvPrefetch(); return } return rvAnDone() }
 function rvAnswer(good){
   const c=RV.cur; if(!c)return; const md=RV.mode||'i', t=RV.t0?Date.now()-RV.t0:0, rt=RV.t0?(RV.tR||Date.now())-RV.t0:0;
   try{ anAnswer(c,good?3:1,t) }catch(e){ toast('Não consegui responder: '+String(e&&e.message||e).slice(0,70)); return }
   if(!good){ rvAgAdd(c.noteId); const tg=rvTargets(c), now=Date.now(); tg.forEach(w=>{ AK.forgot[keyOf(w)]=now; AK.forgot[w]=now }); lsSet('mf-aforgot',AK.forgot); try{ refreshWords(); rerenderSub() }catch(e2){} }
-  stAdd('rv',1); stAdd('r'+md,1); if(!good){ stAdd('ra',1); stAdd('e'+md,1) } RV.tsum=(RV.tsum||0)+rt; RV.tn=(RV.tn||0)+1; RV.lastAns={good,md,rt}; RV.cur=null; RV.done++; rvStopAudio(); rvNext() }
+  stAdd('rv',1); stAdd('r'+md,1); if(!good){ stAdd('ra',1); stAdd('e'+md,1) } RV.tsum=(RV.tsum||0)+rt; RV.tn=(RV.tn||0)+1; RV.lastAns={good,md,rt}; RV.cur=null; RV.done++; if(VR.active)VR.answered++; rvStopAudio(); rvNext() }
 /* apaga a nota (toque duas vezes em Excluir) */
 function rvDelete(c){ if(!c||RV.cur!==c)return; rvStopAudio(); anDeleteNotes([+c.noteId]); if(AKC[String(c.noteId)]){ delete AKC[String(c.noteId)]; try{ akBuild() }catch(e){} } RV.cur=null; akSnackRv('Nota apagada'); rvNext() }
-function rvUndo(){ rvStopAudio(); const o=anUndo(); if(!o){ toast('Nada para desfazer'); return } if(!o.cid){ toast('Desfeito: '+(o.label||'').toLowerCase()); RV.cur=null; rvNext(); return }
+function rvUndo(){ if(VR.active&&VR.answered<=0){ toast('Nada para desfazer neste bloco'); return } rvStopAudio(); const o=anUndo(); if(!o){ toast('Nada para desfazer'); return } if(!o.cid){ toast('Desfeito: '+(o.label||'').toLowerCase()); RV.cur=null; rvNext(); return }
+  if(VR.active){ VR.answered=Math.max(0,VR.answered-1); VR.idx=Math.max(0,VR.idx-1); VR.queue[VR.idx]=o }
   const la=RV.lastAns; if(la){ stAdd('rv',-1); stAdd('r'+la.md,-1); if(!la.good){ stAdd('ra',-1); stAdd('e'+la.md,-1); rvAgDel(o.noteId) } RV.lastAns=null; RV.tsum=Math.max(0,(RV.tsum||0)-(la.rt||0)); RV.tn=Math.max(0,(RV.tn||0)-1) } RV.done=Math.max(0,RV.done-1); RV.cur=o; rvShow() }
-function rvClose(quick){ rvStopAudio(); closeSheet(); $('#stage').append($('#sheet')); RV.open=false; RV.cur=null; RV.q=[]; const rv=$('#rv');
+function rvClose(quick){ if(VR.active){ vrFinishBlock(); return } rvStopAudio(); closeSheet(); $('#stage').append($('#sheet')); RV.open=false; RV.cur=null; RV.q=[]; const rv=$('#rv');
   const fin=()=>{ rv.hidden=true; rv.classList.remove('akm'); RV.src=''; if(RV.later&&RV.later.length){ const l=RV.later; RV.later=[]; try{ anLapseNotes(l) }catch(e){ console.warn(e) } } anCountsDirty(); const t=akTop(); if(t&&t._show)t._show() };
   if(quick===true)fin(); else rv.animate([{transform:'none',opacity:1},{transform:'translateX(30%)',opacity:0}],{duration:200,easing:'cubic-bezier(.3,0,.8,.15)'}).onfinish=fin }
 $('#rvX').onclick=()=>rvClose();
@@ -7975,7 +7980,10 @@ function akRvBar(){
   const sp=(v,cls,on)=>{ const s=document.createElement('span'); s.className=cls; s.innerHTML=on?'<u>'+v+'</u>':String(v); return s };
   ct.append(sp(c.new,'n',k==='n'),sp(c.learning,'l',k==='l'),sp(c.review,'r',k==='r')); b.append(ct);
   if(prefs.anTimer!==false){ const tm=document.createElement('span'); tm.className='rvt'; tm.title='Tempo até mostrar a resposta'; tm.setAttribute('aria-label','Cronômetro da carta'); tm.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 1H9v2h6zm-4 13h2V8h-2zm8.03-6.61 1.42-1.42a10 10 0 0 0-1.41-1.41l-1.42 1.42A8.96 8.96 0 0 0 12 4a9 9 0 1 0 9 9c0-2.12-.74-4.07-1.97-5.61zM12 20a7 7 0 1 1 0-14 7 7 0 0 1 0 14z"/></svg><b>0:00</b>'; b.append(tm); rvTimerUpdate() }
-  const ub=akBtn(AKI.undo,'Desfazer',()=>rvUndo()); ub.disabled=!AKN.undo.length; b.append(ub);
+  if(VR.active){ const pg=document.createElement('span'); pg.className='vrpg'; pg.style.cssText='color:#fff;font-size:15px;white-space:nowrap'; pg.textContent=(VR.idx+1)+'/'+VR.queue.length; b.append(pg);
+    const bar=$('#rvBar'); if(bar)bar.style.width=Math.round(100*VR.idx/Math.max(1,VR.queue.length))+'%';
+    const lt=document.createElement('button'); lt.className='btn'; lt.textContent='Adiar e voltar ao vídeo'; lt.onclick=()=>vrFinishBlock(); b.append(lt); }
+  const ub=akBtn(AKI.undo,'Desfazer',()=>rvUndo()); ub.disabled=VR.active?VR.answered<=0:!AKN.undo.length; b.append(ub);
   b.append(akBtn(AKI.edit,'Editar nota',()=>{ if(RV.cur)akRvEdit() }));
   const mb=akBtn(AKI.more,'Mais opções',()=>{ const c2=RV.cur; if(!c2)return; const col=AKN.col, card=col.cards.get(c2.cid), note=card&&col.notes.get(card.nid); const marked=note&&note.tags.some(t=>t.toLowerCase()==='marked');
     akMenu(mb,[{t:marked?'Desmarcar nota':'Marcar nota',f:()=>{ const on=anMarkNote(card.nid); akSnack(on?'Nota marcada':'Nota desmarcada') }},{t:'Sinalizar',f:()=>akFlagPick([c2.cid])},{t:'Enterrar cartão',f:()=>{ rvStopAudio(); anBury([c2.cid]); akSnack('Cartão enterrado','Desfazer',()=>{ anUndo(); }); RV.cur=null; rvNext() }},
@@ -8463,7 +8471,14 @@ let rvBgAnAt=0;
 async function rvBackgroundAn(force){
   if(!aiCfg().url||!AKN.col)return; if(!force&&Date.now()-rvBgAnAt<10*60e3)return; rvBgAnAt=Date.now();
   try{ await rvLoadCache(); const s=SRSX.buildQueues(AKN.col,AKN.did,Date.now()); const ids=[...s.lrn.map(e=>e.id),...s.main.map(e=>e.id)];
-    RV.bg=ids.map(id=>AKN.col.cards.get(id)).filter(Boolean).map(anCardObj).filter(c=>c&&c.fields&&!rvAgHas(c.noteId)&&rvAI(c)).slice(0,200); RV.bgErr=''; rvStSave(); prepRender();
+    /* hoje + atrasados: a fila da sessão traz os de hoje (com os novos do dia); os atrasados entram
+       TODOS, sem o limite diário de revisão e sem teto de 200, mais atrasados primeiro */
+    const tm=anTiming(), idsDeck=(typeof anxIds==='function')?anxIds(AKN.col,AKN.did):null;
+    const raw=[...AKN.col.cards.values()].filter(c=>!idsDeck||idsDeck.has(c.did)||(c.odid&&idsDeck.has(c.odid)));
+    const plan=mfDayPlan(raw,tm.today,tm.nextDayAt-86400,tm.nextDayAt,ids);
+    RV.dayPlan={overdue:plan.overdue,today:plan.today,news:plan.news,total:plan.total};
+    RV.dayAll=plan.list.map(c=>{ const o=anCardObj(c); if(o)o._mfDay=c._mfDay; return o }).filter(c=>c&&c.fields);
+    RV.bg=RV.dayAll.filter(c=>!rvAgHas(c.noteId)&&rvAI(c)); RV.bgErr=''; rvStSave(); prepRender();
     if(RV.bg.length){ RV.bgRun=true; prepRender(); await rvPrefetch(); RV.bgRun=false; ttsJob() } }
   catch(e){ RV.bgErr=String(e&&e.message||e).slice(0,80) }
   finally{ RV.bgRun=false; rvStSave(); prepRender() } }
@@ -11474,10 +11489,30 @@ const mfStripRefs=(html)=>{ let n=0; let out=String(html==null?'':html);
   out=out.replace(/<(audio|video)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,()=>{n++;return ''});
   out=out.replace(/<(audio|video|source|embed)\b[^>]*\/?>/gi,()=>{n++;return ''});
   return {html:out.replace(/[ \t]{2,}/g,' ').trim(),n}; };
-const mfPlanBlock=(due,news,capLeft)=>{ const out=[]; const cap=Math.max(0,capLeft==null?5:capLeft);
-  for(const c of due||[]){ if(out.length>=Math.min(5,cap))break; out.push(c) }
-  if(out.length<Math.min(5,cap)&&(news||[]).length)out.push(news[0]);
-  return out.slice(0,Math.min(5,cap)); };
+const mfPlanBlock=(due,news,capLeft,per)=>{ const out=[]; const cap=Math.max(0,capLeft==null?5:capLeft);
+  const lim=Math.min(Math.max(1,per||5),cap);
+  for(const c of due||[]){ if(out.length>=lim)break; out.push(c) }
+  if(out.length<lim&&(news||[]).length)out.push(news[0]);
+  return out.slice(0,lim); };
+/* áudio do dia: hoje + TODOS os atrasados (sem limite diário de revisão nem teto de 200),
+   mais atrasados primeiro; futuros/suspensos/enterrados fora; novos só os de hoje (todayIds) */
+const mfDayPlan=(cards,today,startToday,nextDayAt,todayIds)=>{
+  const tset=new Set((todayIds||[]).map(String)), tord=new Map((todayIds||[]).map((id,i)=>[String(id),i]));
+  const over=[],td=[],nw=[];
+  for(const c of cards||[]){ if(!c||c.queue<0)continue; const q=c.queue,due=c.due;
+    if(q===2||q===3){ if(due<today)over.push({c,over:today-due}); else if(due===today)td.push(c); }
+    else if(q===1||q===4){ if(due<startToday)over.push({c,over:Math.max(1,Math.ceil((startToday-due)/86400))});
+      else if(due<nextDayAt)td.push(c); }
+    else if(q===0){ if(tset.has(String(c.id)))nw.push(c); } }
+  over.sort((a,b)=>b.over-a.over||a.c.due-b.c.due||a.c.id-b.c.id);
+  const ord=c=>tord.has(String(c.id))?tord.get(String(c.id)):1e9;
+  td.sort((a,b)=>ord(a)-ord(b)||a.due-b.due||a.id-b.id);
+  nw.sort((a,b)=>ord(a)-ord(b)||a.id-b.id);
+  const tag=(c,t)=>{ c._mfDay=t; return c };
+  const list=[...over.map(x=>tag(x.c,'over')),...td.map(c=>tag(c,'today')),...nw.map(c=>tag(c,'new'))];
+  return {list,overdue:over.length,today:td.length,news:nw.length,total:list.length}; };
+/* capacidade aproximada de voz das chaves: ~10 pedidos/dia por chave (qLim tts), ~10 frases/pedido */
+const mfTtsCapacity=(nKeys,per)=>({reqs:Math.max(0,nKeys||0)*10,cards:Math.max(0,nKeys||0)*10*Math.max(1,per||10)});
 const mfTtsRequests=(cards,per)=>Math.ceil(Math.max(0,cards||0)/Math.max(1,per||10));
 const mfB64=u=>{ let s=''; for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192)); return btoa(s) };
 const mfUnB64=s=>{ const b=atob(s),u=new Uint8Array(b.length); for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i); return u };
@@ -11527,18 +11562,25 @@ async function mfRemoveMedia(){
   toast('Áudios e imagens removidos dos cartões',3500);
 }
 async function mfDayAudio(){
-  mfRes('#mfMediaRes','Preparando os cartões de hoje e gerando o áudio em blocos de ~10 frases…');
+  mfRes('#mfMediaRes','Preparando os cartões de hoje e os atrasados e gerando o áudio em blocos de ~10 frases (mais atrasados primeiro)…');
   const before=TTS.req||0;
   try{ await anLoad(); }catch(e){}
   try{ await rvBackground(true); }catch(e){}
+  const plan=RV.dayPlan||{overdue:0,today:0,news:0,total:(RV.dayAll||RV.bg||[]).length};
+  const cap=mfTtsCapacity(aiKeys().length,10);
+  const needReq=mfTtsRequests(plan.total,10);
+  const overCap=needReq>cap.reqs;
+  if(overCap)mfRes('#mfMediaRes','Hoje: '+(plan.today+plan.news)+' cartão(ões) ('+plan.news+' novos) + atrasados: '+plan.overdue+' = '+plan.total+'. Isso pede ~'+needReq+' pedidos de voz e passa do limite das suas chaves (~'+cap.reqs+' pedidos/dia, ~'+cap.cards+' frases). Gero o que der, mais atrasados primeiro; o resto continua amanhã sozinho.');
   try{ await ttsJob(true); }catch(e){}
-  const used=(TTS.req||0)-before, ready=(RV.bg||[]).length,
-    have=(RV.bg||[]).filter(c=>TTS.have.has(c.noteId+'|'+c.ord)).length;
-  mfRes('#mfMediaRes','Áudio do dia: '+have+' de '+ready+' cartões com voz pronta, '+used+' pedido(s) de voz usados nesta rodada (blocos de ~10 frases; 60–90 cartões ≈ 6–9 pedidos). '+(TTS.note||'Cartão sem voz funciona sem áudio; amanhã a cota renova.'));
+  const used=(TTS.req||0)-before, all=RV.dayAll||RV.bg||[];
+  const haveOf=t=>all.filter(c=>c._mfDay===t&&TTS.have.has(c.noteId+'|'+c.ord)).length;
+  const have=all.filter(c=>TTS.have.has(c.noteId+'|'+c.ord)).length;
+  mfRes('#mfMediaRes','Áudio do dia: '+have+' de '+plan.total+' com voz pronta — atrasados '+haveOf('over')+'/'+plan.overdue+', hoje '+haveOf('today')+'/'+plan.today+', novos de hoje '+haveOf('new')+'/'+plan.news+'. '+used+' pedido(s) de voz nesta rodada (blocos de ~10 frases). '+(overCap?'Passou do limite das chaves: gerei o que deu, mais atrasados primeiro; o resto continua amanhã. ':'')+(TTS.note||'Cartão sem voz funciona sem áudio; amanhã a cota renova.'));
 }
 /* ---- revisões no meio do vídeo: bloco por cima, retomada automática ---- */
 const VR={on:false,acc:0,last:0,active:false,queue:[],idx:0,saved:null,shown:false,t0:0,answered:0};
-function vrCfg(){ return {on:prefs.vrOn!==false,min:[10,15,20].includes(+prefs.vrMin)?+prefs.vrMin:15,cap:Math.max(5,+prefs.vrCap||60)} }
+function vrCfg(){ const cl=(v,d,lo,hi)=>{ v=Math.round(+v); return isFinite(v)&&v>0?Math.min(hi,Math.max(lo,v)):d };
+  return {on:prefs.vrOn!==false,min:cl(prefs.vrMin,15,1,240),per:cl(prefs.vrPer,5,1,50),cap:cl(prefs.vrCap,60,1,500)} }
 function vrSaveState(){ const fs=document.fullscreenElement||null;
   VR.saved={t:V.currentTime||0,rate:V.playbackRate||1,fs:!!fs,fsEl:fs,cue:cur,wasPlaying:!V.paused};
   lsSet('mf-vr-pos',{t:VR.saved.t,rate:VR.saved.rate,at:Date.now()}); return VR.saved; }
@@ -11553,9 +11595,9 @@ async function vrResume(){ const sv=VR.saved; VR.active=false; VR.queue=[]; VR.i
   VR.saved=null; }
 function vrDueCards(){ if(!AKN.col)return {due:[],news:[]};
   anStartSession(AKN.did); const s=AKN.sess;
-  const toObj=id=>{ const c=AKN.col.cards.get(id); return c?anCardObj(c):null };
-  const due=[...s.lrn.map(e=>e.id),...s.main.filter(e=>e.kind!=='n').map(e=>e.id)].map(toObj).filter(Boolean);
-  const news=s.main.filter(e=>e.kind==='n').map(e=>toObj(e.id)).filter(Boolean);
+  const toObj=(id,kind)=>{ const c=AKN.col.cards.get(id); if(!c)return null; const o=anCardObj(c); if(o){ o.kind=kind; anTimes(o) } return o };
+  const due=[...s.lrn.map(e=>toObj(e.id,'l')),...s.main.filter(e=>e.kind!=='n').map(e=>toObj(e.id,e.kind))].filter(Boolean);
+  const news=s.main.filter(e=>e.kind==='n').map(e=>toObj(e.id,'n')).filter(Boolean);
   return {due,news}; }
 async function vrStartBlock(){
   const cfg=vrCfg(); if(!cfg.on||VR.active)return false;
@@ -11565,50 +11607,28 @@ async function vrStartBlock(){
   const capLeft=cfg.cap-doneToday;
   if(capLeft<=0){ mfRes('#mfVrRes','Teto do dia atingido ('+cfg.cap+' revisões). O vídeo segue sem pausar.'); VR.acc=0; return false; }
   const {due,news}=vrDueCards();
-  const queue=mfPlanBlock(due,news,capLeft);
+  const queue=mfPlanBlock(due,news,capLeft,cfg.per);
   if(!queue.length){ VR.acc=0; return false; }
   vrSaveState(); VR.active=true; VR.queue=queue; VR.idx=0; VR.answered=0;
   try{ V.pause(); }catch(e){}
-  vrRender(); return true; }
-function vrRender(){ let ov=$('#mfVr'); if(ov)ov.remove();
-  ov=document.createElement('div'); ov.id='mfVr';
-  ov.style.cssText='position:fixed;inset:0;z-index:9999;background:#000;color:#fff;display:flex;flex-direction:column;padding:18px;gap:14px;overflow:auto';
-  const c=VR.queue[VR.idx];
-  const head=document.createElement('div'); head.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:10px';
-  const title=document.createElement('b'); title.textContent='Revisão '+(VR.idx+1)+' de '+VR.queue.length;
-  const later=document.createElement('button'); later.className='btn'; later.textContent='Adiar e voltar ao vídeo';
-  later.onclick=()=>{ vrResume(); };
-  head.append(title,later); ov.append(head);
-  if(!c){ document.body.append(ov); vrResume(); return; }
-  VR.shown=false; VR.t0=Date.now();
-  const F=rvFields(c);
-  const word=document.createElement('div'); word.style.cssText='font-size:30px;font-weight:700'; word.textContent=F.word||'';
-  const sent=document.createElement('div'); sent.style.cssText='font-size:22px;line-height:1.5'; sent.textContent=F.sent||'';
-  ov.append(word,sent);
-  const row=document.createElement('div'); row.className='row';
-  const au=document.createElement('button'); au.className='btn'; au.textContent='Ouvir';
-  au.onclick=async()=>{ const id=c.noteId+'|'+c.ord;
-    if(TTS.have.has(id))rvPlay(id); else if(TTS.have.has(id+'|o'))rvPlay(id+'|o');
-    else toast('Voz deste cartão ainda não gerada'); };
-  const show=document.createElement('button'); show.className='btn pri'; show.textContent='Mostrar resposta';
-  row.append(au,show); ov.append(row);
-  const ans=document.createElement('div'); ans.hidden=true;
-  const def=document.createElement('div'); def.style.cssText='font-size:18px;line-height:1.5;white-space:pre-wrap';
-  def.textContent=[F.trans,F.def,F.notes].filter(Boolean).join('\n');
-  const arow=document.createElement('div'); arow.className='row';
-  const bad=document.createElement('button'); bad.className='btn'; bad.textContent='Errei';
-  const good=document.createElement('button'); good.className='btn pri'; good.textContent='Acertei';
-  const answer=g=>{ try{ anAnswer(c,g?3:1,Date.now()-VR.t0); }catch(e){ toast('Não consegui responder: '+String(e&&e.message||e).slice(0,70)); }
-    VR.answered++; VR.idx++;
-    if(VR.idx>=VR.queue.length){ toast('Bloco feito — voltando ao vídeo'); vrResume(); }
-    else vrRender(); };
-  bad.onclick=()=>answer(false); good.onclick=()=>answer(true);
-  arow.append(bad,good); ans.append(def,arow); ov.append(ans);
-  show.onclick=()=>{ VR.shown=true; ans.hidden=false; show.hidden=true;
-    const id=c.noteId+'|'+c.ord; if(TTS.have.has(id))rvPlay(id); };
-  document.body.append(ov);
-  const id=c.noteId+'|'+c.ord; if(TTS.have.has(id))setTimeout(()=>{ if(VR.active&&VR.queue[VR.idx]===c)rvPlay(id) },250);
-}
+  if(document.fullscreenElement){ try{ await document.exitFullscreen(); }catch(e){} }
+  /* mesma tela de revisão do Anki interno (#rv): mesmos botões, intervalos, contadores e funções */
+  const rv=$('#rv'); if(!rv.querySelector('.akb')){ const b=document.createElement('div'); b.className='akb'; rv.prepend(b) }
+  rv.classList.add('akm'); RV.src='an'; RV.open=true; RV.done=0; RV.tsum=0; RV.tn=0; RV.t0=0; RV.tR=0; RV.q=[]; RV.lastAns=null;
+  rv.append($('#sheet')); rv.hidden=false;
+  await rvLoadCache();
+  RV.cur=VR.queue[0]; rvShow(); rvPrefetch();
+  return true; }
+function vrFinishBlock(){ /* último cartão respondido ou adiado: fecha a revisão e retoma o vídeo do ponto exato */
+  if(!VR.active)return; VR.active=false;
+  try{ rvStopAudio(); closeSheet(); $('#stage').append($('#sheet')); }catch(e){}
+  RV.open=false; RV.cur=null; RV.q=[]; RV.src='';
+  const rv=$('#rv'); if(rv){ rv.hidden=true; rv.classList.remove('akm') }
+  anCountsDirty();
+  vrResume(); }
+function vrNextCard(){ VR.idx++;
+  if(VR.idx>=VR.queue.length){ toast('Bloco feito — voltando ao vídeo'); vrFinishBlock(); return }
+  RV.cur=VR.queue[VR.idx]; rvShow(); }
 function vrTick(){ const cfg=vrCfg(); const now=Date.now();
   if(!cfg.on||VR.active||document.hidden||!V||V.paused||V.ended){ VR.last=now; return; }
   if(VR.last)VR.acc+=(now-VR.last)/1000;
@@ -11652,16 +11672,26 @@ async function mfVaultLoad(){ const pass=$('#mfVaultPass').value;
 function mfWire(){ const on=(id,fn)=>{ const e=$(id); if(e)e.onclick=()=>fn().catch(e2=>toast(String(e2&&e2.message||e2).slice(0,90))) };
   on('#mfStripMedia',mfRemoveMedia); on('#mfDayAudio',mfDayAudio);
   on('#mfVaultSave',mfVaultSave); on('#mfVaultLoad',mfVaultLoad);
-  const cfg=vrCfg(), cOn=$('#mfVrOn'), cMin=$('#mfVrMin'), cCap=$('#mfVrCap');
-  if(cOn){ cOn.checked=cfg.on; cOn.onchange=()=>{ prefs.vrOn=cOn.checked; lsSet('mf-prefs',prefs); VR.acc=0; }; }
-  if(cMin){ cMin.value=String(cfg.min); cMin.onchange=()=>{ prefs.vrMin=+cMin.value; lsSet('mf-prefs',prefs); VR.acc=0; }; }
-  if(cCap){ cCap.value=cfg.cap; cCap.onchange=()=>{ prefs.vrCap=Math.max(5,+cCap.value||60); lsSet('mf-prefs',prefs); }; }
-  mfRes('#mfVrRes','Ligado: pausa no fim da fala a cada '+cfg.min+' min assistindo, 5 cartões (no máximo 1 novo), teto de '+cfg.cap+'/dia, e volta ao vídeo sozinho.');
+  const cfg=vrCfg(), cOn=$('#mfVrOn'), cCap=$('#mfVrCap');
+  const vrNote=()=>{ const c=vrCfg(); mfRes('#mfVrRes',(c.on?'Ligado':'Desligado')+': pausa no fim da fala a cada '+c.min+' min assistindo, '+c.per+' cartão(ões) por parada (vencidos primeiro, no máximo 1 novo), teto de '+c.cap+'/dia, na mesma tela de revisão do Anki, e volta ao vídeo sozinho do ponto exato.'); };
+  if(cOn){ cOn.checked=cfg.on; cOn.onchange=()=>{ prefs.vrOn=cOn.checked; lsSet('mf-prefs',prefs); VR.acc=0; vrNote(); }; }
+  const wireNum=(selId,customId,key,lo,hi)=>{ const sel=$(selId), cu=$(customId); if(!sel)return;
+    const sync=()=>{ const v=vrCfg()[key==='vrMin'?'min':'per']; const has=[...sel.options].some(o=>o.value===String(v));
+      sel.value=has?String(v):'custom'; if(cu)cu.value=v; };
+    sel.onchange=()=>{ if(sel.value==='custom'){ if(cu){ cu.focus(); cu.select&&cu.select() } return }
+      prefs[key]=+sel.value; lsSet('mf-prefs',prefs); VR.acc=0; sync(); vrNote(); };
+    if(cu)cu.onchange=()=>{ let v=Math.round(+cu.value); if(!isFinite(v)||v<lo)v=lo; if(v>hi)v=hi;
+      prefs[key]=v; lsSet('mf-prefs',prefs); VR.acc=0; sync(); vrNote(); };
+    sync(); };
+  wireNum('#mfVrMin','#mfVrMinCustom','vrMin',1,240);
+  wireNum('#mfVrPer','#mfVrPerCustom','vrPer',1,50);
+  if(cCap){ cCap.value=cfg.cap; cCap.onchange=()=>{ prefs.vrCap=Math.min(500,Math.max(1,Math.round(+cCap.value)||60)); cCap.value=prefs.vrCap; lsSet('mf-prefs',prefs); vrNote(); }; }
+  vrNote();
   setInterval(vrTick,1000);
-  document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&VR.active)vrResume(); });
-  window.__mfPkg={mfStripRefs,mfPlanBlock,mfTtsRequests,mfVaultEncrypt,mfVaultDecrypt,VR,vrStartBlock,vrResume,vrTick};
+  document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&VR.active)vrFinishBlock(); });
+  window.__mfPkg={mfStripRefs,mfPlanBlock,mfDayPlan,mfTtsCapacity,mfTtsRequests,mfVaultEncrypt,mfVaultDecrypt,VR,vrCfg,vrStartBlock,vrFinishBlock,vrResume,vrTick};
 }
-window.__mfPkg={mfStripRefs,mfPlanBlock,mfTtsRequests,mfVaultEncrypt,mfVaultDecrypt,VR,vrStartBlock,vrResume,vrTick};
+window.__mfPkg={mfStripRefs,mfPlanBlock,mfDayPlan,mfTtsCapacity,mfTtsRequests,mfVaultEncrypt,mfVaultDecrypt,VR,vrCfg,vrStartBlock,vrFinishBlock,vrResume,vrTick};
 setTimeout(()=>{ try{ mfWire(); }catch(e){ console.warn('mfPkg',e) } },800);
 
 init().catch(e=>{$('#load').innerHTML='<div><b>Erro ao carregar</b><br><small>'+String(e&&e.message||e)+'</small></div>'});
