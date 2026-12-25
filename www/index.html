@@ -4375,7 +4375,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.25-1425'; let NATVER='';
+const APPVER='2026.12.25-1430'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -6809,10 +6809,11 @@ function rvDraw(c,F,targets,g){
 function rvNext(){ if(VR.active)return vrNextCard(); if(!RV.open)return; RV.cur=anNext(); if(RV.cur){ rvShow(); rvPrefetch(); return } return rvAnDone() }
 function rvAnswer(good){
   const c=RV.cur; if(!c)return; const md=RV.mode||'i', t=RV.t0?Date.now()-RV.t0:0, rt=RV.t0?(RV.tR||Date.now())-RV.t0:0;
-  try{ anAnswer(c,good?3:1,t) }catch(e){ toast('Não consegui responder: '+String(e&&e.message||e).slice(0,70)); return }
+  let ansRes=null; try{ ansRes=anAnswer(c,good?3:1,t) }catch(e){ toast('Não consegui responder: '+String(e&&e.message||e).slice(0,70)); return }
   if(!good){ rvAgAdd(c.noteId); const tg=rvTargets(c), now=Date.now(); tg.forEach(w=>{ AK.forgot[keyOf(w)]=now; AK.forgot[w]=now }); lsSet('mf-aforgot',AK.forgot); try{ refreshWords(); rerenderSub() }catch(e2){} }
   stAdd('rv',1); stAdd('r'+md,1); if(!good){ stAdd('ra',1); stAdd('e'+md,1) } RV.tsum=(RV.tsum||0)+rt; RV.tn=(RV.tn||0)+1; RV.lastAns={good,md,rt}; RV.cur=null; RV.done++; if(VR.active){ VR.answered++; VR.lastRetryCid=null;
-    if(!good){ const raw=AKN.col&&AKN.col.cards.get(c.cid), again=raw?anCardObj(raw):c; if(again){ anTimes(again); const before=VR.queue.length; mfRetryQueue(VR.queue,VR.idx,again,false); if(VR.queue.length>before)VR.lastRetryCid=c.cid; } } }
+    { const raw=AKN.col&&AKN.col.cards.get(c.cid), again=raw?anCardObj(raw):c;
+      if(again&&mfShouldRetry(good,raw?raw.queue:null)){ anTimes(again); const before=VR.queue.length; mfRetryQueue(VR.queue,VR.idx,again,good,raw?raw.queue:null); if(VR.queue.length>before)VR.lastRetryCid=c.cid; } } }
   rvStopAudio(); rvNext() }
 /* apaga a nota (toque duas vezes em Excluir) */
 function rvDelete(c){ if(!c||RV.cur!==c)return; rvStopAudio(); anDeleteNotes([+c.noteId]); if(AKC[String(c.noteId)]){ delete AKC[String(c.noteId)]; try{ akBuild() }catch(e){} } RV.cur=null; akSnackRv('Nota apagada'); rvNext() }
@@ -7995,7 +7996,7 @@ function akRvBar(){
   const sp=(v,cls,on)=>{ const s=document.createElement('span'); s.className=cls; s.innerHTML=on?'<u>'+v+'</u>':String(v); return s };
   ct.append(sp(c.new,'n',k==='n'),sp(c.learning,'l',k==='l'),sp(c.review,'r',k==='r')); b.append(ct);
   if(prefs.anTimer!==false){ const tm=document.createElement('span'); tm.className='rvt'; tm.title='Tempo até mostrar a resposta'; tm.setAttribute('aria-label','Cronômetro da carta'); tm.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 1H9v2h6zm-4 13h2V8h-2zm8.03-6.61 1.42-1.42a10 10 0 0 0-1.41-1.41l-1.42 1.42A8.96 8.96 0 0 0 12 4a9 9 0 1 0 9 9c0-2.12-.74-4.07-1.97-5.61zM12 20a7 7 0 1 1 0-14 7 7 0 0 1 0 14z"/></svg><b>0:00</b>'; b.append(tm); rvTimerUpdate() }
-  if(VR.active){ const pg=document.createElement('span'); pg.className='vrpg'; pg.style.cssText='color:#fff;font-size:15px;white-space:nowrap'; const pend=mfPendingRetries(VR.queue,VR.idx); pg.textContent=(VR.idx+1)+'/'+VR.queue.length+(pend?' · '+pend+' para repetir até acertar':''); b.append(pg);
+  if(VR.active){ const pg=document.createElement('span'); pg.className='vrpg'; pg.style.cssText='color:#fff;font-size:15px;white-space:nowrap'; const pend=mfPendingRetries(VR.queue,VR.idx); pg.textContent=(VR.idx+1)+'/'+VR.queue.length+(pend?' · '+pend+' para concluir nesta parada':''); b.append(pg);
     const bar=$('#rvBar'); if(bar)bar.style.width=Math.round(100*VR.idx/Math.max(1,VR.queue.length))+'%';
     const lt=document.createElement('button'); lt.className='btn'; lt.textContent='Adiar e voltar ao vídeo'; lt.onclick=()=>vrFinishBlock(); b.append(lt); }
   const ub=akBtn(AKI.undo,'Desfazer',()=>rvUndo()); ub.disabled=VR.active?VR.answered<=0:!AKN.undo.length; b.append(ub);
@@ -11512,7 +11513,8 @@ const mfPlanBlock=(due,news,capLeft,per,newPer)=>{ const cap=Math.max(0,capLeft=
   if(out.length<lim)out.push(...(due||[]).slice(dueSlots,dueSlots+(lim-out.length)));
   return out.slice(0,lim); };
 /* errou no bloco: volta para o fim da fila da mesma parada até acertar (sem duplicar se já está pendente) */
-const mfRetryQueue=(queue,idx,card,good)=>{ if(good||!card||!Array.isArray(queue))return queue;
+const mfShouldRetry=(good,queueAfter)=>!good||queueAfter===1||queueAfter===3;
+const mfRetryQueue=(queue,idx,card,good,queueAfter)=>{ if(!mfShouldRetry(good,queueAfter)||!card||!Array.isArray(queue))return queue;
   if(queue.slice(idx+1).some(c=>String(c.cid)===String(card.cid)))return queue;
   queue.push({...card,kind:'l',retry:true}); return queue; };
 const mfPendingRetries=(queue,idx)=>(queue||[]).slice(Math.max(0,idx||0)).filter(c=>c&&c.retry).length;
@@ -11715,9 +11717,9 @@ function mfWire(){ const on=(id,fn)=>{ const e=$(id); if(e)e.onclick=()=>fn().ca
   vrNote();
   setInterval(vrTick,1000);
   document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&VR.active)vrFinishBlock(); });
-  window.__mfPkg={mfStripRefs,mfPlanBlock,mfRetryQueue,mfPendingRetries,mfAltValidate,mfDayPlan,mfTtsCapacity,mfTtsRequests,mfVaultEncrypt,mfVaultDecrypt,VR,vrCfg,vrStartBlock,vrFinishBlock,vrResume,vrTick};
+  window.__mfPkg={mfStripRefs,mfPlanBlock,mfShouldRetry,mfRetryQueue,mfPendingRetries,mfAltValidate,mfDayPlan,mfTtsCapacity,mfTtsRequests,mfVaultEncrypt,mfVaultDecrypt,VR,vrCfg,vrStartBlock,vrFinishBlock,vrResume,vrTick};
 }
-window.__mfPkg={mfStripRefs,mfPlanBlock,mfRetryQueue,mfPendingRetries,mfAltValidate,mfDayPlan,mfTtsCapacity,mfTtsRequests,mfVaultEncrypt,mfVaultDecrypt,VR,vrCfg,vrStartBlock,vrFinishBlock,vrResume,vrTick};
+window.__mfPkg={mfStripRefs,mfPlanBlock,mfShouldRetry,mfRetryQueue,mfPendingRetries,mfAltValidate,mfDayPlan,mfTtsCapacity,mfTtsRequests,mfVaultEncrypt,mfVaultDecrypt,VR,vrCfg,vrStartBlock,vrFinishBlock,vrResume,vrTick};
 setTimeout(()=>{ try{ mfWire(); }catch(e){ console.warn('mfPkg',e) } },800);
 
 init().catch(e=>{$('#load').innerHTML='<div><b>Erro ao carregar</b><br><small>'+String(e&&e.message||e)+'</small></div>'});
