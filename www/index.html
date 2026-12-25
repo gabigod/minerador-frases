@@ -4375,7 +4375,7 @@ function copyText(text,fallbackEl){
 /* ---------- utilitários de interface ---------- */
 let toastT=null;
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.pointerEvents='';lastUndoFn=null;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,ms||1800)}
-const APPVER='2026.12.25-1430'; let NATVER='';
+const APPVER='2026.12.25-1530'; let NATVER='';
 async function verInit(){ try{ const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App; if(A&&A.getInfo){ const i=await A.getInfo(); NATVER=i.version||'' } }catch(e){} const v=(NATVER?'Versão '+NATVER:'Versão')+' · '+APPVER.replace(/^(\d{4})\.(\d\d)\.(\d\d)-(\d\d)(\d\d)$/,'$3/$2 $4:$5'); const n=$('#navVer'); if(n)n.textContent='Coreano · '+v; const t=$('#verNote'); if(t)t.textContent='Versão do app: '+(NATVER||'(navegador)')+'. Compilação do app: '+APPVER+'. Se esses números não mudarem depois de instalar, o aparelho ainda está com a versão antiga.' }
 const VIEWS={7:'Início',0:'Vídeo',1:'Palavras',2:'Salvas',3:'Biblioteca',4:'Ajustes',5:'Atividade da IA',6:'Estatísticas'};
 function setPane(n){ pane=+n; if(pane===3){ renderLib(); renderSubs() } if(pane===7)try{ homeRender() }catch(e){ console.warn('home',e) } if(pane===5)ailRender(true); if(pane===6)stRender(); if(pane===4)try{ aiUseRender() }catch(e){} document.body.classList.toggle('page',pane!==0); $('#ptitle').hidden=pane===0; $('#ptitle').textContent=VIEWS[pane]||''; $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(pane))); if(pane!==0&&curVid&&!V.paused){ try{V.pause()}catch(e){} }; updateSelBar(); $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p==n)); $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='p'+n)); if(+n===0)requestAnimationFrame(scrollToCur) }
@@ -6809,15 +6809,22 @@ function rvDraw(c,F,targets,g){
 function rvNext(){ if(VR.active)return vrNextCard(); if(!RV.open)return; RV.cur=anNext(); if(RV.cur){ rvShow(); rvPrefetch(); return } return rvAnDone() }
 function rvAnswer(good){
   const c=RV.cur; if(!c)return; const md=RV.mode||'i', t=RV.t0?Date.now()-RV.t0:0, rt=RV.t0?(RV.tR||Date.now())-RV.t0:0;
-  let ansRes=null; try{ ansRes=anAnswer(c,good?3:1,t) }catch(e){ toast('Não consegui responder: '+String(e&&e.message||e).slice(0,70)); return }
+  /* Bom de confirmação no bloco (já graduou): conclui sem chamar o agendador outra vez */
+  const confirmGood=!!(VR.active&&c.confirm&&good);
+  let ansRes=null; if(!confirmGood){ try{ ansRes=anAnswer(c,good?3:1,t) }catch(e){ toast('Não consegui responder: '+String(e&&e.message||e).slice(0,70)); return } }
   if(!good){ rvAgAdd(c.noteId); const tg=rvTargets(c), now=Date.now(); tg.forEach(w=>{ AK.forgot[keyOf(w)]=now; AK.forgot[w]=now }); lsSet('mf-aforgot',AK.forgot); try{ refreshWords(); rerenderSub() }catch(e2){} }
-  stAdd('rv',1); stAdd('r'+md,1); if(!good){ stAdd('ra',1); stAdd('e'+md,1) } RV.tsum=(RV.tsum||0)+rt; RV.tn=(RV.tn||0)+1; RV.lastAns={good,md,rt}; RV.cur=null; RV.done++; if(VR.active){ VR.answered++; VR.lastRetryCid=null;
+  stAdd('rv',1); stAdd('r'+md,1); if(!good){ stAdd('ra',1); stAdd('e'+md,1) } RV.tsum=(RV.tsum||0)+rt; RV.tn=(RV.tn||0)+1; RV.lastAns={good,md,rt}; RV.cur=null; RV.done++; if(VR.active){ VR.answered++; VR.lastRetryCid=null; VR.lastConfirmCid=confirmGood?c.cid:null;
     { const raw=AKN.col&&AKN.col.cards.get(c.cid), again=raw?anCardObj(raw):c;
-      if(again&&mfShouldRetry(good,raw?raw.queue:null)){ anTimes(again); const before=VR.queue.length; mfRetryQueue(VR.queue,VR.idx,again,good,raw?raw.queue:null); if(VR.queue.length>before)VR.lastRetryCid=c.cid; } } }
+      VR.need[c.cid]=mfNeedAfter(VR.need[c.cid],good); if(!VR.need[c.cid])delete VR.need[c.cid];
+      const needLeft=VR.need[c.cid]||0;
+      if(again&&mfShouldRetry(good,raw?raw.queue:null,needLeft)){ anTimes(again); const before=VR.queue.length; mfRetryQueue(VR.queue,VR.idx,again,good,raw?raw.queue:null,needLeft); if(VR.queue.length>before)VR.lastRetryCid=c.cid; } } }
   rvStopAudio(); rvNext() }
 /* apaga a nota (toque duas vezes em Excluir) */
 function rvDelete(c){ if(!c||RV.cur!==c)return; rvStopAudio(); anDeleteNotes([+c.noteId]); if(AKC[String(c.noteId)]){ delete AKC[String(c.noteId)]; try{ akBuild() }catch(e){} } RV.cur=null; akSnackRv('Nota apagada'); rvNext() }
-function rvUndo(){ if(VR.active&&VR.answered<=0){ toast('Nada para desfazer neste bloco'); return } rvStopAudio(); const o=anUndo(); if(!o){ toast('Nada para desfazer'); return } if(!o.cid){ toast('Desfeito: '+(o.label||'').toLowerCase()); RV.cur=null; rvNext(); return }
+function rvUndo(){ if(VR.active&&VR.answered<=0){ toast('Nada para desfazer neste bloco'); return } rvStopAudio();
+  if(VR.active&&VR.lastConfirmCid!=null){ const cid=VR.lastConfirmCid; VR.lastConfirmCid=null; VR.answered=Math.max(0,VR.answered-1);
+    VR.need[cid]=1; VR.idx=Math.max(0,VR.idx-1); const cur=VR.queue[VR.idx]; RV.done=Math.max(0,RV.done-1); RV.cur=cur; rvShow(); return }
+  const o=anUndo(); if(!o){ toast('Nada para desfazer'); return } if(!o.cid){ toast('Desfeito: '+(o.label||'').toLowerCase()); RV.cur=null; rvNext(); return }
   if(VR.active){ VR.answered=Math.max(0,VR.answered-1);
     if(VR.lastRetryCid!=null){ for(let i=VR.queue.length-1;i>VR.idx;i--){ if(String(VR.queue[i].cid)===String(VR.lastRetryCid)&&VR.queue[i].retry){ VR.queue.splice(i,1); break } } VR.lastRetryCid=null; }
     VR.idx=Math.max(0,VR.idx-1); VR.queue[VR.idx]=o }
@@ -11512,11 +11519,17 @@ const mfPlanBlock=(due,news,capLeft,per,newPer)=>{ const cap=Math.max(0,capLeft=
   out.push(...(news||[]).slice(0,wantNew));
   if(out.length<lim)out.push(...(due||[]).slice(dueSlots,dueSlots+(lim-out.length)));
   return out.slice(0,lim); };
-/* errou no bloco: volta para o fim da fila da mesma parada até acertar (sem duplicar se já está pendente) */
-const mfShouldRetry=(good,queueAfter)=>!good||queueAfter===1||queueAfter===3;
-const mfRetryQueue=(queue,idx,card,good,queueAfter)=>{ if(!mfShouldRetry(good,queueAfter)||!card||!Array.isArray(queue))return queue;
+/* errou no bloco: volta para o fim da fila da mesma parada até acertar (sem duplicar se já está pendente).
+   Quem errou precisa de 2 acertos no bloco: o passo de reaprendizagem padrão é um só, então
+   De novo + Bom graduaria e concluiria — mas ainda falta mais um Bom de confirmação no mesmo bloco.
+   Esse Bom extra é só do bloco (confirm:true): não chama o agendador de novo, para não inflar
+   intervalo/revlog nem quebrar FSRS/AnkiWeb. Errar na confirmação é erro de verdade e zera a conta. */
+const mfNeedAfter=(need,good)=>!good?2:Math.max(0,(need||0)-1);
+const mfShouldRetry=(good,queueAfter,needLeft)=>!good||queueAfter===1||queueAfter===3||(needLeft||0)>0;
+const mfRetryQueue=(queue,idx,card,good,queueAfter,needLeft)=>{ if(!mfShouldRetry(good,queueAfter,needLeft)||!card||!Array.isArray(queue))return queue;
   if(queue.slice(idx+1).some(c=>String(c.cid)===String(card.cid)))return queue;
-  queue.push({...card,kind:'l',retry:true}); return queue; };
+  const confirm=!!good&&queueAfter===2&&(needLeft||0)>0;
+  queue.push({...card,kind:'l',retry:true,confirm}); return queue; };
 const mfPendingRetries=(queue,idx)=>(queue||[]).slice(Math.max(0,idx||0)).filter(c=>c&&c.retry).length;
 /* áudio do dia: hoje + TODOS os atrasados (sem limite diário de revisão nem teto de 200),
    mais atrasados primeiro; futuros/suspensos/enterrados fora; novos só os de hoje (todayIds) */
@@ -11602,7 +11615,7 @@ async function mfDayAudio(){
   mfRes('#mfMediaRes','Áudio do dia: '+have+' de '+plan.total+' com voz pronta — atrasados '+haveOf('over')+'/'+plan.overdue+', hoje '+haveOf('today')+'/'+plan.today+', novos de hoje '+haveOf('new')+'/'+plan.news+'. '+used+' pedido(s) de voz nesta rodada (blocos de ~10 frases). '+(overCap?'Passou do limite das chaves: gerei o que deu, mais atrasados primeiro; o resto continua amanhã. ':'')+(TTS.note||'Cartão sem voz funciona sem áudio; amanhã a cota renova.'));
 }
 /* ---- revisões no meio do vídeo: bloco por cima, retomada automática ---- */
-const VR={on:false,acc:0,last:0,active:false,queue:[],idx:0,saved:null,shown:false,t0:0,answered:0,carry:[],lastRetryCid:null};
+const VR={on:false,acc:0,last:0,active:false,queue:[],idx:0,saved:null,shown:false,t0:0,answered:0,carry:[],lastRetryCid:null,need:{},lastConfirmCid:null};
 function vrCfg(){ const cl=(v,d,lo,hi)=>{ v=Math.round(+v); return isFinite(v)&&v>0?Math.min(hi,Math.max(lo,v)):d };
   const nw=Math.round(+prefs.vrNew); return {on:prefs.vrOn!==false,min:cl(prefs.vrMin,15,1,240),per:cl(prefs.vrPer,5,1,50),cap:cl(prefs.vrCap,60,1,500),newPer:isFinite(nw)&&prefs.vrNew!=null?Math.min(50,Math.max(0,nw)):1} }
 function vrSaveState(){ const fs=document.fullscreenElement||null;
@@ -11717,9 +11730,9 @@ function mfWire(){ const on=(id,fn)=>{ const e=$(id); if(e)e.onclick=()=>fn().ca
   vrNote();
   setInterval(vrTick,1000);
   document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&VR.active)vrFinishBlock(); });
-  window.__mfPkg={mfStripRefs,mfPlanBlock,mfShouldRetry,mfRetryQueue,mfPendingRetries,mfAltValidate,mfDayPlan,mfTtsCapacity,mfTtsRequests,mfVaultEncrypt,mfVaultDecrypt,VR,vrCfg,vrStartBlock,vrFinishBlock,vrResume,vrTick};
+  window.__mfPkg={mfStripRefs,mfPlanBlock,mfShouldRetry,mfRetryQueue,mfNeedAfter,mfPendingRetries,mfAltValidate,mfDayPlan,mfTtsCapacity,mfTtsRequests,mfVaultEncrypt,mfVaultDecrypt,VR,vrCfg,vrStartBlock,vrFinishBlock,vrResume,vrTick};
 }
-window.__mfPkg={mfStripRefs,mfPlanBlock,mfShouldRetry,mfRetryQueue,mfPendingRetries,mfAltValidate,mfDayPlan,mfTtsCapacity,mfTtsRequests,mfVaultEncrypt,mfVaultDecrypt,VR,vrCfg,vrStartBlock,vrFinishBlock,vrResume,vrTick};
+window.__mfPkg={mfStripRefs,mfPlanBlock,mfShouldRetry,mfRetryQueue,mfNeedAfter,mfPendingRetries,mfAltValidate,mfDayPlan,mfTtsCapacity,mfTtsRequests,mfVaultEncrypt,mfVaultDecrypt,VR,vrCfg,vrStartBlock,vrFinishBlock,vrResume,vrTick};
 setTimeout(()=>{ try{ mfWire(); }catch(e){ console.warn('mfPkg',e) } },800);
 
 init().catch(e=>{$('#load').innerHTML='<div><b>Erro ao carregar</b><br><small>'+String(e&&e.message||e)+'</small></div>'});
